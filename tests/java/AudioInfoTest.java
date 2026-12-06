@@ -66,6 +66,8 @@ public class AudioInfoTest {
         eq("AC4 码率", t.lines.get(3), "码率：256 kbps");
         eq("AC4 位深", t.lines.get(4), "位深：播放 16bit → 输出 24bit");
         eq("杜比开", t.lines.get(6), "处理：杜比开");
+        eq("杜比开带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", true, "播放器", "音乐").lines.get(6), "处理：杜比开（音乐）");
+        eq("杜比关不带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", false, "播放器", "音乐").lines.get(6), "处理：杜比关");
         // 3. 播放器自己解 FLAC，没有系统解码器
         s = new AudioText.Source();
         s.kind = "FLAC"; s.channels = 2; s.rate = 96000; s.bits = 24; s.bitrate = 2900000; s.average = true;

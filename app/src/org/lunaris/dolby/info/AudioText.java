@@ -30,6 +30,11 @@ public final class AudioText {
      * @param app     播放的应用名字
      */
     public static AudioText of(AudioDump.Playing p, String codec, Source src, String device, String bt, String spat, boolean dolbyOn, String app) {
+        return of(p, codec, src, device, bt, spat, dolbyOn, app, null);
+    }
+
+    /** @param profile 当前音效场景的名字（如“音乐”），杜比开着时接在“杜比开”后面；没有就是 null */
+    public static AudioText of(AudioDump.Playing p, String codec, Source src, String device, String bt, String spat, boolean dolbyOn, String app, String profile) {
         AudioText t = new AudioText();
         String hard = AudioNames.compressed(p.format);
         String used = codec != null ? AudioNames.codecKind(codec) : hard;
@@ -111,7 +116,7 @@ public final class AudioText {
             default: path = null;
         }
         List<String> fx = new ArrayList<>();
-        fx.add(!dolbyOn ? "杜比关" : p.dap ? "杜比开" : "杜比未作用");
+        fx.add(!dolbyOn ? "杜比关" : p.dap ? (profile != null ? "杜比开（" + profile + "）" : "杜比开") : "杜比未作用");
         if (sp != null && path == null) fx.add("空间音频" + sp);   // 直通、硬件解码等不经过空间音频
         if (path != null) fx.add(path);
         t.lines.add("处理：" + join(fx, " · "));
