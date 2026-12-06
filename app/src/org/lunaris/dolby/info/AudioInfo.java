@@ -262,9 +262,25 @@ public final class AudioInfo {
         btDevice = p.devices;
         findFile(p);
         boolean dolby = DolbyStateStore.INSTANCE.isEnabled(ctx);
-        show(AudioText.of(p, codec, source != null ? source : remote, device(p.devices), bt, spat(), dolby, appName));
+        show(AudioText.of(p, codec, source != null ? source : remote, device(p.devices), bt, spat(), dolby, appName,
+                dolby ? profileName(DolbyStateStore.INSTANCE.currentProfile(ctx)) : null));
         failures = 0;
         hideKeepAlive();
+    }
+
+    /** 音效场景编号对应的名字（和主页轮播用的同一组文字，跟着系统语言）；找不到返回 null。 */
+    private String profileName(int profile) {
+        try {
+            android.content.res.Resources r = ctx.getResources();
+            String pkg = ctx.getPackageName();
+            String[] names = r.getStringArray(r.getIdentifier("dolby_profile_entries", "array", pkg));
+            String[] values = r.getStringArray(r.getIdentifier("dolby_profile_values", "array", pkg));
+            for (int i = 0; i < values.length && i < names.length; i++) {
+                if (Integer.parseInt(values[i].trim()) == profile) return names[i];
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /** 看播放的应用开着哪个音频文件，读它的格式；同一个文件只读一次。 */
@@ -452,7 +468,7 @@ public final class AudioInfo {
         shownAt = now;
     }
 
-    static boolean zh() {
+    public static boolean zh() {
         return "zh".equals(java.util.Locale.getDefault().getLanguage());
     }
 }

@@ -6,7 +6,12 @@
   后台服务    启动时顺带启动音频信息；开着音频信息时也留在前台
   场景设置    applyProfileSettings 改由 SceneFix 做：只写用户设过的项，不再把场景出厂调音里的效果写成“关”
   按设备记忆  DeviceStateManager 的存 / 读改由 DeviceMemoryFix 做：只存用户设过的项，换回设备时先恢复出厂调音
-  版本号      5 -> 11（签名换了，系统靠更高的版本号才会换掉旧的）
+  按应用切换  AppProfileMonitorService 拿到前台应用后交给 AppProfileSource：看正在播放的应用，切到后台不再退回默认
+  默认音效    主页“按应用设置音效场景”卡片加一行（DefaultProfileRow），停止播放后回到它
+  主页轮播    ProfileCarousel 跟上当前音效（CarouselSync），滚动重建时不再把旧页写回去
+  均衡器曲线  长按控制点后才能拖，上下滑页面时不误拖
+  头部追踪    NavigationKt / FloatingNavToolbarKt 接入第 4 页“追踪”（HeadTrackNav）
+  版本号      5 -> 13（签名换了，系统靠更高的版本号才会换掉旧的）
 """
 import glob, hashlib, os, re, shutil, struct, subprocess, sys, zipfile
 from pathlib import Path
@@ -43,8 +48,8 @@ KOTLIN = os.environ.get('KOTLIN_STDLIB') or next(iter(sorted(glob.glob(
     r'F:\caches\gradle\caches\modules-2\files-2.1\org.jetbrains.kotlin\kotlin-stdlib\2.3.*\*\kotlin-stdlib-2.3.*.jar'))), '')
 SRC_SHA = '3db88da3fb7c031f1897ca5bd636d9113e9f9194cb59a2e02663d596053994cd'
 SRC_IN_ZIP = 'system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk'
-OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261206'
-OLD_CODE, NEW_CODE = 5, 12
+OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261207'
+OLD_CODE, NEW_CODE = 5, 13
 SVC = 'Lorg/lunaris/dolby/service/DolbyEffectService'
 INFO = 'Lorg/lunaris/dolby/info/AudioInfo'
 HTNAV = 'Lorg/lunaris/dolby/headtrack/HeadTrackNav'
@@ -92,6 +97,25 @@ SMALI = [
      r'    invoke-static {v0, p1, p2}, Lorg/lunaris/dolby/fix/DeviceMemoryFix;->restore(Landroid/content/SharedPreferences;Ljava/lang/String;' + REPO + r';)Z\n\n'
      r'    move-result v0\n\n'
      r'    return v0\n'),
+    # 按应用切换音效：拿到前台应用后交给 AppProfileSource 决定按哪个应用切（说明见 app/src/org/lunaris/dolby/fix/AppProfileSource.java）
+    ('org/lunaris/dolby/service/AppProfileMonitorService.smali', ' checkForegroundApp()V',
+     r'(    invoke-direct \{p0\}, Lorg/lunaris/dolby/service/AppProfileMonitorService;->getForegroundPackage\(\)Ljava/lang/String;\n\n    move-result-object v3\n)',
+     r'\1\n    invoke-static {p0, v3}, Lorg/lunaris/dolby/fix/AppProfileSource;->pick(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;\n\n    move-result-object v3\n'),
+    ('org/lunaris/dolby/service/AppProfileMonitorService.smali', ' startMonitoring()V',
+     r'(    iput-boolean v0, p0, Lorg/lunaris/dolby/service/AppProfileMonitorService;->isMonitoring:Z\n)',
+     r'\1\n    invoke-static {p0}, Lorg/lunaris/dolby/fix/AppProfileSource;->onMonitoringStart(Ljava/lang/Object;)V\n'),
+    # 主页“按应用设置音效场景”：“显示提示”下面加一行“默认音效”（同一列，开着自动切换时才显示）
+    ('org/lunaris/dolby/ui/components/AppProfileSettingsComponentKt.smali', 'AppProfileSettingsCard$lambda$15$0$2(',
+     r'(\n    \.line 622\n)(    invoke-interface/range \{p5 \.\. p5\}, Landroidx/compose/runtime/Composer;->endNode\(\)V\n)',
+     r'\1    invoke-static/range {p5 .. p5}, Lorg/lunaris/dolby/fix/DefaultProfileRow;->content(Landroidx/compose/runtime/Composer;)V\n\n\2'),
+    # 均衡器曲线：长按控制点后才能拖，上下滑页面时不再误拖（参数完全相同，只换检测方式）
+    ('org/lunaris/dolby/ui/components/InteractiveFrequencyResponseCurveKt$InteractiveFrequencyResponseCurve$2$1$1.smali', ' invoke(Landroidx/compose/ui/input/pointer/PointerInputScope;',
+     r'DragGestureDetectorKt;->detectDragGestures\(Landroidx/compose/ui/input/pointer/PointerInputScope;Lkotlin/jvm/functions/Function1;',
+     r'DragGestureDetectorKt;->detectDragGesturesAfterLongPress(Landroidx/compose/ui/input/pointer/PointerInputScope;Lkotlin/jvm/functions/Function1;'),
+    # 主页音效轮播跟上当前音效（被按应用切换等改了以后），否则一碰轮播就把旧的那页写回去
+    ('org/lunaris/dolby/ui/components/ProfileCarouselKt.smali', ' ProfileCarousel(ILkotlin/jvm/functions/Function1;',
+     r'(    check-cast v8, Landroidx/compose/runtime/MutableIntState;\n\n(?:    \.line \d+\n)?    invoke-static \{v4\}, Landroidx/compose/runtime/ComposerKt;->sourceInformationMarkerEnd\(Landroidx/compose/runtime/Composer;\)V\n)',
+     r'\1\n    invoke-static {v5, v6, v8}, Lorg/lunaris/dolby/fix/CarouselSync;->sync(Ljava/lang/Object;ILjava/lang/Object;)V\n'),
     # 头部追踪可视化：动态第 4 页（HorizontalPager 页数、路由映射、第 4 页内容与切页协程）
     ('org/lunaris/dolby/ui/screens/NavigationKt.smali', ' MainPagerScreen$lambda$0$0()I',
      r'    const/4 v0, 0x3\n\n    return v0',
