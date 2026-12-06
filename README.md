@@ -34,8 +34,71 @@
    - 系统空间音频头部追踪开着时，底栏自动出现第 4 页「追踪」（高级页可设为始终显示）：3D 人头 + 双层斐波那契球面点阵 + 按当前声道格式摆放的声道胶囊，转头时对应方向的点阵实时高亮。
    - Root 原生桥（由 `audioinfo` 按需拉起）注册系统 `HeadToSoundStage` 姿态回调，60Hz 直读真实姿态；「归中校准」同步调用系统 `recenterHeadTracker()`。
    - 「同步驱动耳机听感」：手动拖拽、自动演示或点击声道胶囊锁定方位时，通过 `setSpatializerGlobalTransform` 实时转动耳机里的真实声场；离开页面、退后台或进程退出时自动清零复原。
+   - 用法、数据链路与实现细节见下方 [头部追踪 3D 可视化页](#头部追踪-3d-可视化页)。
 
 完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+---
+
+## 头部追踪 3D 可视化页
+
+杜比 App 底栏的第 4 页「追踪」，把手机自带空间音频的头部追踪实时画成 3D：人头 + 入耳式耳机居中，周围是双层斐波那契球面点阵，声道按当前播放格式摆成胶囊（没有播放时显示 7.1.4 参考布局）。转头时，正对着的方向点阵外凸、变色、发光，其余点退后。
+
+### 使用
+
+- **入口**：系统设置里打开空间音频和头部追踪后，底栏自动出现「追踪」；关掉头追时如果正停在这一页，会自动回到首页。想在没有耳机时预览，可在“高级”→“头部追踪可视化”打开「始终显示头部追踪页」。
+- **需要**：Root（模块自带的 `audioinfo` 以 root 运行）；耳机支持头部追踪（系统里有 `android.sensor.head_tracker` 传感器）。没有头追传感器时自动进入手动模拟。
+- **画面操作**：
+
+| 操作 | 效果 |
+|---|---|
+| 单指拖动 | 未开模拟时转动观察视角；开了「手动拖拽模拟转头」时模拟转头。两种情况都是“朝向你的那一面跟着手指走”，任何视角一致 |
+| 双击画面 | 视角复位；模拟中同时把头转回正前方 |
+| 点声道胶囊 | 锁定该方位：画面中的头转向这个声道并停住，从头部中心引出射线；再点一次解除。LFE 没有方向，只高亮不锁定 |
+| 右上角「归中」 | 画面归零，并调用系统 `recenterHeadTracker()`，耳机里的声场一起归正 |
+| 右上角「切换视角」，或控制卡片里的三段切换 | 正面中置（相机在中置声道一侧，正对听者）/ 后上听音 / 顶视雷达 |
+
+- **开关**：
+
+| 开关 | 说明 |
+|---|---|
+| 手动拖拽模拟转头 | 用手指代替真实转头 |
+| 自动环视摆头演示 | 自动左右环视、轻微抬头低头；和上一个开关互相独立，都开时拖动会临时接管，停手约 1.4 秒后演示从当前角度接着走 |
+| 同步驱动耳机听感（Root） | 默认开。模拟、演示或锁定声道时，耳机里的真实声场跟着画面转（例如锁定 L，左声道转到正前方）；实时追踪下锁定也生效，真实转头叠加在上面 |
+| 固定声场（头动点阵不动） | 默认是头固定、点阵随头转；打开后反过来，声场不动、头模转 |
+
+### 数据链路
+
+```
+系统 Spatializer（audioserver）
+   │  ISpatializerHeadToSoundStagePoseCallback：每帧 HeadToSoundStage 姿态（含系统自动回正）
+   ▼
+SpatialBridge（root，app_process + quiet.dex）
+   │  一行一帧 "P rx ry rz"  ←→  App 指令：R 回正 / G rx ry rz 转动声场 / C 清零 / Q 退出
+   ▼
+audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge 命令 fork 出 SpatialBridge，连接直接交给它
+   ▼
+杜比 App：HeadTrackController → HeadTrackPageView / HeadTrack3DView
+```
+
+- **实时姿态**：优先走上面的原生桥，约 60Hz，和耳机里听到的声场同一份数据。桥不可用时依次退回：App 直接注册 `TYPE_HEAD_TRACKER` 传感器 → 通过 `audioinfo headpose` 轮询 `dumpsys sensorservice`。
+- **状态**：`audioinfo spatial` 摘取 `dumpsys media.audio_policy` 的 Spatializer 段（级别、头追期望/实际模式、自动回正阈值、最近一次系统回正），用来决定底栏是否显示“追踪”，并让画面跟着系统自动回正；声道格式与编码复用“音频信息”通知的 `flinger` / `codecs` 解析，每 2 秒刷新。
+- **耗电**：只有这一页可见且 App 在前台时才拉起原生桥、注册传感器和轮询；切走、退后台立即全部停掉。
+- **声场复原**：`spatial_bridge` 是 `audioinfo` 里唯一会改动系统声场的命令。关开关、离开页面、退后台、连接断开、桥进程收到 SIGTERM 或退出时，都会把 `GlobalTransform` 清零并注销回调；桥重连后自动补回当前锁定/模拟的角度。
+- **坐标系**：系统头追按 AOSP libheadtracking 约定（+X 前、+Y 左、+Z 上），画面世界系为 +X 右耳、+Y 头顶、-Z 正前；两者互转在 `QuatMath.fromHeadTrackerVec` / `toHeadTrackerVec`，由 `tests/java/HeadTrackTest.java` 覆盖（含“锁定后被锁声道正对鼻尖”“推给系统的变换往返一致”）。
+
+### 实现位置
+
+| 文件 | 作用 |
+|---|---|
+| `app/src/org/lunaris/dolby/headtrack/HeadTrackNav.java` | 被 smali 补丁调用的入口：页数（3/4）、页码↔路由、第 4 页内容、底栏第 4 个图标、读取 Compose 动态配色 |
+| `app/src/org/lunaris/dolby/headtrack/HeadTrackController.java` | 全局单例：空间音频状态、底栏显隐、原生桥会话（带会话编号防竞争）、传感器/轮询兜底、耳机声场姿态保持与重发 |
+| `app/src/org/lunaris/dolby/headtrack/HeadTrackPageView.java` | 页面布局、开关、状态胶囊与提示文字，决定何时驱动耳机声场 |
+| `app/src/org/lunaris/dolby/headtrack/HeadTrack3DView.java` | Canvas 3D 渲染（`drawVertices` 头模 + 点阵 + 声道胶囊）、拖动/点击/锁定、自动演示 |
+| `HeadMesh.java` / `ChannelLayout.java` / `QuatMath.java` / `SpatialStatus.java` | 头模网格、声道摆位与锁定角度、四元数数学、`dumpsys` 解析（都不依赖安卓类，可在电脑上单测） |
+| `app/src/org/lunaris/dolby/info/SpatialBridge.java` | root 侧原生桥（打包进 `quiet.dex`） |
+| `app/helper/audioinfo.c` | `spatial` / `headpose` / `spatial_bridge` 三条命令 |
+| `build_app.py` 的 `SMALI` 表 | 改 `NavigationKt`（页数、路由、第 4 页、切页协程）与 `FloatingNavToolbarKt`（第 4 个图标、公开 `NavToolbarItemBridge`） |
 
 ---
 
@@ -45,8 +108,8 @@
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
 | `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、日志存档与 `config.conf` |
-| `app/` | 杜比 App 增量 Java 修复源码（`app/src`、`app/stubs`）与原生状态查询小程序（`app/helper/audioinfo.c`） |
-| `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
+| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，其中 `headtrack/` 为头部追踪可视化页）、编译用占位类（`app/stubs`）与原生状态查询小程序（`app/helper/audioinfo.c`） |
+| `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
 | `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |
 | `.github/workflows/` | GitHub Actions 持续集成（`ci.yml`）与自动发布（`release.yml`） |
 
@@ -138,6 +201,10 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 �
 3. **空间音频与音频状态日志格式**：
    - `module/spat.sh` 通过监听 `audioserver` 的 Spatializer 日志维护 `debug.mio.dolby.spat`（`0/1/2/3`）；若目标系统的 Spatializer 日志格式不同，需同步调整 `spat.sh` 的匹配规则。
    - `app/helper/audioinfo.c` 与 `app/src/org/lunaris/dolby/info/` 解析 `dumpsys media.audio_flinger` / 蓝牙状态，不同 Android 大版本下如格式变动可跑 `python3 tests/test_audioinfo.py` 与 `python3 tests/run_java.py` 回归测试。
+4. **头部追踪可视化页**：
+   - `audioinfo` 的 `spatial` / `headpose` 依赖 `dumpsys media.audio_policy` 的 Spatializer 段与 `dumpsys sensorservice` 的头追传感器格式；`SpatialStatus.parse` 同理，格式变动时一并调整并回归上面两套测试。
+   - `SpatialBridge` 通过反射调用 `IAudioService` 的隐藏接口 `registerHeadToSoundstagePoseCallback`、`setSpatializerGlobalTransform`、`recenterHeadTracker`（Android 13 起提供）；找不到时页面自动退回传感器/轮询，只是不能驱动耳机声场。
+   - 杜比 App 版本不同时，`build_app.py` 里改 `NavigationKt` / `FloatingNavToolbarKt` 的 smali 补丁（按方法名和指令片段匹配）需要重新核对，每处必须恰好匹配一次，否则构建直接报错退出。
 
 ### 场景三：将 AC-4 7.1.4 / 音效补丁移植到其他版本的杜比闭源库
 
