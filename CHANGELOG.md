@@ -20,7 +20,7 @@
 - 空间音频开着时，系统播放器放多声道 E-AC3 会要 12 声道，转头效果能用上（例如 Salt 的 DIRECT 模式）。
 - 空间音频在处理时，解码器不再自己加环绕，避免“双重环绕”（例如 Amazon 的 AC4）。
 - 关掉空间音频后恢复原来的耳机模式。config.conf 的 FIX_SPAT 可关。
-- 已知：Amazon 用 AC4，只有 2 声道，用不上真的头部追踪。
+- 当时的判断：Amazon 用 AC4，只有 2 声道，用不上真的头部追踪。**已更正**：只有 2 声道是因为当时解码器把 AC4 锁成了双声道，不是内容本身；1.1.0 起 Amazon Music 的 AC4 也解成 7.1.4（见 1.2.0 一节的真机记录）。
 
 ## 1.0.0-fix：修复解码服务崩溃
 - 模块 ID 改为 dolby_pjz110_fix，作者「科比（原模块）；Andrea-lyz（fix）」。
@@ -126,6 +126,7 @@
 - `audioinfo` 新增 `spatial`、`headpose`、`spatial_bridge` 三条固定命令（仍只回答杜比 App 自己）；`spatial_bridge` 是唯一会改动系统声场的命令。
 - 杜比 App versionCode 12（versionName `AlphaDroid-port-3.1.3-20261206`）。
 - 电脑测试：`tests/run_java.py` 170 项（含头部追踪 28 项：声道摆位、四元数互逆、锁定后声道正对鼻尖、推送变换往返等）、`tests/test_audioinfo.py` 32 项、`tests/simulate.sh` 183 项全过。
+- 真机：Amazon Music（2026-12-06 17:55，`com.amazon.mp3`）用 `c2.dolby.ac4.decoder`，解码器“输出声道变为 12”，音轨在 SPATIALIZER 线程上，声道掩码 `0002D63F`（7.1.4）、0 欠载；空间音频 `MULTICHANNEL`、头追 `RELATIVE_WORLD` 实时生效。
 - 真机（2026-12-06，PJZ110 · OPPO Enco X3 · 7.1.4 AC4）：60Hz 原生姿态直连，抬头 / 低头 / 转头 / 歪头方向正确；手动拖拽、自动演示、声道锁定都能同步转动耳机里的声场；归中校准正常；无异常日志。
 
 ## 没测过
