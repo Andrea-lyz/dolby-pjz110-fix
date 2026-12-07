@@ -31,8 +31,8 @@
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
-   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态及当前音效场景）。
-   - 通知区分 AC4 IMS 与 AC4 A-JOC（读文件头 `dac4`，A-JOC 显示对象数；读不到文件时按解码器第一帧的判断标 IMS）；只认真在解码的 AC4 解码器、真在用系统播放器的应用，不再显示备着的解码器或别的应用暂停着的歌。
+   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态及当前音效场景）；区分 AC4 IMS 与 AC4 A-JOC（读文件头 `dac4`，A-JOC 显示对象数；读不到文件时按解码器第一帧 `objects` 判断标 IMS；`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`）；只认真在解码的 AC4 解码器、真在用系统播放器的应用，不再显示备着的解码器或别的应用暂停着的歌。
+   - **高级页新增「AC4 全景声（IMS）」实时设置卡片**（`Ac4SettingsRow.java`）：提供「IMS 交给空间音频」开关（默认关，切歌生效）与「IMS 调音」4 档分段切换（关闭 / `1 清澈` / `2 杜比` / `3 浓郁`，默认 `2`，播放中约 0.5 秒实时生效）；经 `audioinfo` 新增的固定命令 `ac4cfg`、`set_ac4ims <0|1>`、`set_ac4tune <0|1|2|3>`（仅认杜比 App UID）即时 `setprop` 并原子持久化到 `config.conf`。
    - 按应用切换音效改看正在播放的应用：切到后台继续放不再退回默认；停止播放后回到可设置的「默认音效」。
    - 修复主页音效轮播上下滑动时把音效改回“动态”；均衡器曲线改为长按控制点后拖动，避免滚动时误触。
 6. **头部追踪 3D 可视化页**（`app/src/org/lunaris/dolby/headtrack/`、`app/src/org/lunaris/dolby/info/SpatialBridge.java`）
@@ -113,7 +113,7 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
 | `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、日志存档与 `config.conf` |
-| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，其中 `headtrack/` 为头部追踪可视化页）、编译用占位类（`app/stubs`）与原生状态查询小程序（`app/helper/audioinfo.c`） |
+| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知与 AC4 IMS 实时设置卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`） |
 | `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
 | `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |
 | `.github/workflows/` | GitHub Actions 持续集成（`ci.yml`）与自动发布（`release.yml`） |
@@ -162,7 +162,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 
 ## 使用 GitHub Actions 自动发布 Release
 
-推送 `v*` 标签（如 `git tag v1.2.0 && git push origin v1.2.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
+推送 `v*` 标签（如 `git tag v1.3.2 && git push origin v1.3.2`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
 - **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,551 + 188 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
@@ -258,7 +258,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
    - 核对目标机型 `/system_ext/lib64/` 下是否存在与本模块同名的杜比/Codec2 库（`customize.sh` 检测到同名文件会拒绝安装）。
    - 核对 `/odm/etc/dolby/dax-default.xml` 是否存在，否则需调整 `build.py` 中 `TEXT_FIX` 的配置路径。
 3. **空间音频与音频状态日志格式**：
-   - `module/spat.sh` 通过监听 `audioserver` 的 Spatializer 日志维护 `debug.mio.dolby.spat`（`0/1/2/3`）；若目标系统的 Spatializer 日志格式不同，需同步调整 `spat.sh` 的匹配规则。
+   - `module/spat.sh` 通过监听 `vendor.audio-hal-aidl` 的 `OplusSpatEffect_AIDL` 日志维护 `debug.mio.dolby.spat`（`0/1/2/3`）；若目标系统的 Spatializer 服务或日志格式不同，需同步调整 `spat.sh` 的匹配规则。
    - `app/helper/audioinfo.c` 与 `app/src/org/lunaris/dolby/info/` 解析 `dumpsys media.audio_flinger` / 蓝牙状态，不同 Android 大版本下如格式变动可跑 `python3 tests/test_audioinfo.py` 与 `python3 tests/run_java.py` 回归测试。
 4. **头部追踪可视化页**：
    - `audioinfo` 的 `spatial` / `headpose` 依赖 `dumpsys media.audio_policy` 的 Spatializer 段与 `dumpsys sensorservice` 的头追传感器格式；`SpatialStatus.parse` 同理，格式变动时一并调整并回归上面两套测试。
@@ -276,14 +276,14 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
    - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,712 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
    - 更新 `patch/hook_ac4.ld` 中的 10 个外部符号地址（`sys_prop_get`、`log_print`、`orig_query_mem`、`orig_decode`、`orig_get_oamd`、`orig_processac4output`、`client_open`、`client_close`、`memcpy`、`memset`）。
    - 更新 `build.py` 的 `AC4_MC`（8 处入口表跳转）、`AC4_ROOM`（64 KB 输出缓冲余量放大到 53,521 字节）、`AC4_CLIENT_FIX`（声道指针表扩容到 128 字节及 `processac4output` 栈帧偏移）以及 `AC4DEC_FIX`（如目标库也存在与 E-AC-3 同名符号冲突）。
-   - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。
+   - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。
 3. **重定位 `libswdapaidl.so` / `libdmshal_dolby.so`**：
    - 同步更新 `patch/hook.ld`、`patch/hook_dms.ld` 与 `patch/patch_libs.py` 中的代码段空白位置、虚表槽位和原函数地址。
 4. **移植后必跑验证**：
    - `bash patch/build_hook.sh`：确认每个 `.elf` 满足 `R_AARCH64 == 0`、无 `.data`/`.bss`/`.got`、体积未越界。
    - `python3 patch/run_hook_ac4.py`：在电脑上逐条仿真执行新库的补丁机器码，确保 `失败 0` 且 `没跑到的 []`。
    - `bash tests/simulate.sh`：验证完整打包、校验表与开机保护逻辑。
-   - 真机播放全景声 AC-4 后，检查 `dumpsys media.audio_flinger` 中 `SPATIALIZER` 线程的声道掩码为 `0002D63F`（7.1.4 12 声道）且 `Underruns = 0`，并在模块“操作”日志中确认服务稳定。
+   - 真机播放全景声 AC-4 后，检查 `dumpsys media.audio_flinger` 中 `SPATIALIZER` 线程对 A-JOC 的声道掩码为 `0002D63F`（7.1.4 12 声道、不受 `ac4tune` 影响）且 `Underruns = 0`，确认 IMS 可在杜比 App「高级」页实时切换 `AC4_IMS` 与 `AC4_TUNE`（并持久化到 `config.conf`），并在模块“操作”日志中确认服务稳定。
 
 ---
 
