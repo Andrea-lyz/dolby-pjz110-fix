@@ -13,6 +13,9 @@
 //   raw=1       不经分帧器，自己去掉同步头直接喂（默认照外层走分帧器）
 //   n=0 skip=20 最多解多少帧（0 = 全部）、统计音量时跳过开头多少帧
 //   wav=路径    把输出存成 WAV        probe=1  最后试调几个查询函数（可能崩，放在最后）
+//   trl=-18 drct=-14   目标响度、DRC 目标（外层运行时 setParam 的 dvlo、drc）
+//   ieq=6 ieqp=0 angle=10   DAP 参数：IEQ 强度、IEQ 档位、扬声器角度（外层运行时的值）
+//   sw=1 endp2=0x210   解完第 sw 次后把输出配置换成 endp2（模拟播放中切换）
 // 只打印数字，不打印文件名。
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -417,6 +420,16 @@ int main(int argc, char **argv) {
     if (rc || !h) return 1;
 
     int r[12];
+    // 外层运行时会再设的几个值（解码服务日志里的 setParam）：目标响度 dvlo、DRC 目标 drc、DAP 的 IEQ 强度/档位、扬声器角度
+    wr32(W + 0x98, opt(argc, argv, "trl", (int32_t)rd32(W + 0x98)));
+    wr32(W + 0x9c, opt(argc, argv, "drct", (int32_t)rd32(W + 0x9c)));
+    wr32(W + 0xa0, opt(argc, argv, "ieq", rd32(W + 0xa0)));
+    wr32(W + 0xa4, opt(argc, argv, "ieqp", rd32(W + 0xa4)));
+    wr32(W + 0xa8, opt(argc, argv, "angle", rd32(W + 0xa8)));
+    long swat = opt(argc, argv, "sw", 0);
+    uint32_t endp2 = opt(argc, argv, "endp2", 0x200);
+    fprintf(stdout, "目标响度 %d，DRC 目标 %d，IEQ 强度 %d 档位 %d，角度 %d\n", (int32_t)rd32(W + 0x98), (int32_t)rd32(W + 0x9c),
+            (int32_t)rd32(W + 0xa0), (int32_t)rd32(W + 0xa4), (int32_t)rd32(W + 0xa8));
     r[0] = set_mode(h, rd32(W + 0x3c));
     r[1] = set_index(h, W + 0x40);
     r[2] = set_out(h, endp);
@@ -553,6 +566,10 @@ int main(int argc, char **argv) {
             if (rc) {
                 if (!nerr++) firsterr = rc, firsterrat = nfr;
                 continue;
+            }
+            if (swat && ndec == swat) {   // 解完第 swat 次后换输出声道配置（模拟播放中切换）
+                int s2 = set_out(h, endp2);
+                fprintf(stdout, "第 %ld 次解码后把输出配置换成 %#x，返回 %d\n", ndec, endp2, s2);
             }
             if (ns > 8192) ns = 8192;
             if (ns < nmin) nmin = ns;

@@ -16,9 +16,10 @@
 
 1. **AC-4 真 7.1.4（12 声道）全景声对象实时渲染**（`patch/hook_ac4.c`）
    - 杜比移动端 AC-4 解码核心自带的声道混音最高只到 5.1，但对象输出模式（`max=0x2fff, endp=0x2f00`）可完整解出全部 20 个动态对象 + LFE 与每帧 OAMD 三维坐标元数据。
-   - **不修改杜比解码核心本身**：仅在包装层 `.text` 末尾空白（`0x2e25c0..0x2e4000`，占用 6,688 / 6,720 字节，零重定位、零 `.data`/`.bss`）嵌入纯整数 Q14 OAMD 解析器 + Dolby 房间盒恒功率 7.1.4 渲染器（支持床声道、三维坐标与高度、5/7 点恒功率声场扩散、样本级渐变与软限幅），输出 7.1.4（`0x2d63f`）给手机空间音频做头部追踪。
+   - **不修改杜比解码核心本身**：仅在包装层 `.text` 末尾空白（`0x2e25c0..0x2e4000`，占用 6,712 / 6,720 字节，零重定位、零 `.data`/`.bss`）嵌入纯整数 Q14 OAMD 解析器 + Dolby 房间盒恒功率 7.1.4 渲染器（支持床声道、三维坐标与高度、5/7 点恒功率声场扩散、样本级渐变与软限幅），输出 7.1.4（`0x2d63f`）给手机空间音频做头部追踪。
    - 播放中切换耳机/扬声器自动在 7.1.4 与双声道间热切换；支持 `debug.mio.dolby.ac4mc` 动态控制（开机由 `config.conf` 的 `AC4_MC` 控制）。
-   - 没有对象的 AC-4（如 QQ音乐、Amazon Music 的 IMS 预渲染双耳立体声）：第一帧解完看 OAMD，只有前左右两个床就整首只交 2 声道（从第一帧起定下，不中途切换，避免播放器炸音），不再套进 12 声道壳子被空间音频二次处理。
+   - 没有对象的 AC-4（如 QQ音乐、Amazon Music 的 IMS 预渲染双耳立体声）：第一帧解完看 OAMD，只有前左右两个床时由 `config.conf` 的 `AC4_IMS`（默认 `0`）决定这首怎么交（从第一帧起定下，不中途切换，避免播放器炸音）——`0` 只交 2 声道，原样送出杜比做好的双耳声，不做二次虚拟化；`1` 交 12 声道、左右放在前左右，由手机空间音频渲染成两只前方虚拟音箱（转头有效）。
+   - **AC-4 IMS 实时内置调音**（`config.conf` 的 `AC4_TUNE`，默认 `2`）：仅对没有对象的 AC-4（IMS）生效，不影响有对象的 7.1.4 A-JOC；在软限幅前对左右声道施加完全一致的 48 kHz 双级 Q28 整数 Biquad EQ（`0` 关 / `1` 清澈均衡 +6 dB / `2` 贴近杜比动态 EQ +7.5 dB / `3` 高响厚实 +9 dB），补偿 Atmos `-18 LUFS` 响度与绕过杜比 DAP 的低频/去闷差异，100% 保持原双耳 ILD/ITD 声像。`AC4_IMS` 与 `AC4_TUNE` 均可在杜比 App「高级」页实时切换（并同步持久化到 `config.conf`）。
 2. **修复 AC-4 解码服务随机崩溃**（`build.py` / `AC4DEC_FIX`）
    - 修复 `libcodec2_soft_ac4dec_dolby.so` 误调 E-AC-3 同名符号 `initexecparams` / `displaybanner` 导致越界写坏内存的问题。
 3. **配合系统空间音频与 AC-3 / E-AC-3 支持**（`patch/nuplayer.S`、`patch/hook_dms.c`、`patch/hook.c`、`module/player.sh`、`module/spat.sh`）
@@ -218,7 +219,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 �
    - 使用 `tests/ac4core/` 直接在目标机 `/data/local/tmp` 调用目标 `libcodec2_soft_ac4dec_dolby.so`，测试 `max=0x2fff, endp=0x2f00, q8=0` 是否能正常解出多路对象与每帧 OAMD（2360 字节左右）。
    - **关键约束**：杜比 AC-4 解码核心受自校验/签名保护，**切勿修改核心代码段或 `.rodata`**，所有补丁必须只落在非核心包装层（`ac4dec_wrapper_*`、`Ac4DecClient`、`C2SoftAc4Dec`）及 `.text` 末尾空闲区。
 2. **重定位 `libcodec2_soft_ac4dec_dolby.so`（`patch/hook_ac4.*` & `build.py`）**：
-   - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,688 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
+   - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,712 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
    - 更新 `patch/hook_ac4.ld` 中的 10 个外部符号地址（`sys_prop_get`、`log_print`、`orig_query_mem`、`orig_decode`、`orig_get_oamd`、`orig_processac4output`、`client_open`、`client_close`、`memcpy`、`memset`）。
    - 更新 `build.py` 的 `AC4_MC`（8 处入口表跳转）、`AC4_ROOM`（64 KB 输出缓冲余量放大到 53,521 字节）、`AC4_CLIENT_FIX`（声道指针表扩容到 128 字节及 `processac4output` 栈帧偏移）以及 `AC4DEC_FIX`（如目标库也存在与 E-AC-3 同名符号冲突）。
    - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。

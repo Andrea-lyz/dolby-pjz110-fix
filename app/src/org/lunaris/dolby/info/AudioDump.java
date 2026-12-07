@@ -167,6 +167,25 @@ public final class AudioDump {
         }
     }
 
+    /**
+     * 解析后台小程序 ac4cfg 命令的回答（"ac4cfg <ims 0|1> <tune 0..3> <mc 0|1>"）。
+     * 格式不对返回 null。
+     */
+    public static int[] parseAc4Cfg(String text) {
+        if (text == null) return null;
+        String[] w = text.trim().split("\\s+");
+        if (w.length < 4 || !w[0].equals("ac4cfg")) return null;
+        try {
+            int ims = Integer.parseInt(w[1]);
+            int tune = Integer.parseInt(w[2]);
+            int mc = Integer.parseInt(w[3]);
+            if ((ims != 0 && ims != 1) || tune < 0 || tune > 3 || (mc != 0 && mc != 1)) return null;
+            return new int[]{ims, tune, mc};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** 把只是备着、没在解码的 AC4 解码器从名单里去掉。 */
     public static List<String> dropIdleAc4(List<String> names, String ac4Answer) {
         if (!ac4Idle(ac4Answer)) return names;

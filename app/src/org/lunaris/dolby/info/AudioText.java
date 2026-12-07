@@ -87,10 +87,13 @@ public final class AudioText {
         StringBuilder c = new StringBuilder("声道：");
         // AC4 的 MP4 音轨头里声道数规定写 2，不代表内容（对象流也写 2），不显示
         boolean objs = src != null && src.objects > 0 && kind != null && kind.startsWith("AC4");
+        // AC4_IMS=1：IMS 的双耳声放在 7.1.4 的前左右交给空间音频（模块设置），写成“2 → 7.1.4”
+        boolean imsUp = "AC4 IMS".equals(kind) && chN > 2;
         if (objs) c.append(src.objects).append(" 对象 → ");
+        else if (imsUp) c.append("2 → ");
         else if (src != null && src.channels > 0 && src.channels != chN && (kind == null || !kind.startsWith("AC4"))) c.append(src.channels).append(" → ");
         // 前面写了对象数时只写布局名（“7.1.4”），声道数标题里有，免得一行放不下
-        if (objs && ch != null && ch.indexOf('（') > 0 && ch.endsWith("）")) c.append(ch, ch.indexOf('（') + 1, ch.length() - 1);
+        if ((objs || imsUp) && ch != null && ch.indexOf('（') > 0 && ch.endsWith("）")) c.append(ch, ch.indexOf('（') + 1, ch.length() - 1);
         else c.append(ch != null ? ch : "未知");
         int out = AudioDump.channels(p.halMask);
         // 走空间音频的输出不等于被处理：双声道可能只是从那里经过，要看标记
