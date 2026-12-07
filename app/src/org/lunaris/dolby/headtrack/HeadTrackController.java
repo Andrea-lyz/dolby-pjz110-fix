@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.lunaris.dolby.info.Ac4Probe;
 import org.lunaris.dolby.info.AudioDump;
 import org.lunaris.dolby.info.AudioNames;
 import org.lunaris.dolby.info.InfoClient;
@@ -91,6 +92,7 @@ public final class HeadTrackController {
     private volatile SpatialStatus spatialStatus = new SpatialStatus();
     private volatile long activeChannelMask = 0L;
     private volatile String activeCodec = null;
+    private final Ac4Probe ac4 = new Ac4Probe(6000L);   // 页面 2 秒刷一次，AC4 在不在解码最多 6 秒问一次
     private volatile boolean activeSpatialThread = false;
     private volatile boolean activityResumed = true;
     private volatile boolean screenVisible = false;
@@ -809,9 +811,14 @@ public final class HeadTrackController {
                 if (p != null) {
                     mask = p.mask;
                     spatThread = p.threadType == 7;
-                    List<String> codecs = AudioDump.codecs(InfoClient.ask("codecs").text, p.pid);
+                    String dump = InfoClient.ask("codecs").text;
+                    List<String> codecs = AudioDump.codecs(dump, p.pid);
+                    // 去掉只是备着、一帧不解的 AC4（Amazon 切到普通歌曲时会这样）；和通知用同一套判断
+                    codecs = ac4.filter(codecs, dump + "|" + p.pid + "/" + p.session + "/" + p.format + "/" + p.rate,
+                            android.os.SystemClock.elapsedRealtime(), () -> InfoClient.ask("ac4").text);
                     if (!codecs.isEmpty()) {
                         codec = AudioNames.codecKind(codecs.get(codecs.size() - 1));
+                        if ("AC4".equals(codec) && ac4.noObjects()) codec = "AC4 IMS";
                     }
                     if (codec == null) codec = AudioNames.compressed(p.format);
                 }

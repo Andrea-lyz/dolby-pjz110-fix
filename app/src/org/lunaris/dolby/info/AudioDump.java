@@ -131,6 +131,50 @@ public final class AudioDump {
     private static final Pattern RM_PID = Pattern.compile("^\\s*Pid:\\s*(\\d+)");
     private static final Pattern RM_NAME = Pattern.compile("^\\s*Name:\\s*(\\S+)");
 
+    /** 辅助程序 player 命令的回答（一行一个进程号）里有没有这个应用：有就是在用系统播放器（MediaPlayer）。 */
+    public static boolean usesPlayer(String text, int pid) {
+        if (text == null || pid <= 0) return false;
+        for (String l : text.split("\n")) {
+            l = l.trim();
+            if (!l.isEmpty() && l.chars().allMatch(Character::isDigit) && l.length() < 10 && Integer.parseInt(l) == pid) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 辅助程序 ac4 命令的回答（"ac4 在解码的个数 日志里有没有记录"）：日志里有记录、却没有一个在解码，
+     * 说明开着的 AC4 解码器只是备着的（Amazon 切到普通歌曲时会这样）。拿不准就返回 false。
+     */
+    public static boolean ac4Idle(String text) {
+        if (text == null) return false;
+        String[] w = text.trim().split("\\s+");
+        return w.length >= 3 && w[0].equals("ac4") && w[1].equals("0") && w[2].equals("1");
+    }
+
+    /**
+     * 同一个回答（"ac4 在解码的个数 找没找到线程 其中第一帧判成没有对象的个数"）里，正在解码的 AC4 都判成了“没有对象”：
+     * 12 声道模式下钩子看第一帧 OAMD，只有前左右两个床就只交 2 声道——QQ音乐、Amazon 的 AC4 都是这样，即 IMS。
+     */
+    public static boolean ac4NoObjects(String text) {
+        if (text == null) return false;
+        String[] w = text.trim().split("\\s+");
+        if (w.length < 4 || !w[0].equals("ac4")) return false;
+        try {
+            int busy = Integer.parseInt(w[1]), none = Integer.parseInt(w[3]);
+            return busy > 0 && none == busy;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** 把只是备着、没在解码的 AC4 解码器从名单里去掉。 */
+    public static List<String> dropIdleAc4(List<String> names, String ac4Answer) {
+        if (!ac4Idle(ac4Answer)) return names;
+        List<String> out = new ArrayList<>();
+        for (String n : names) if (!"AC4".equals(AudioNames.codecKind(n))) out.add(n);
+        return out;
+    }
+
     /** 某个应用正在用的音频解码器名字。 */
     public static List<String> codecs(String dump, int pid) {
         List<String> out = new ArrayList<>();
@@ -154,6 +198,11 @@ public final class AudioDump {
 
     /** 系统正在拆的音频里，属于这个应用（或系统播放服务）的第一条音轨；没有就返回 null。第一行是“mediaserver 进程号”。 */
     public static AudioText.Source extractor(String dump, int app) {
+        return extractor(dump, app, true);
+    }
+
+    /** @param viaPlayer 这个应用在用系统播放器；不是的话系统播放服务拆的文件不是它的（例如暂停的 Salt 还开着，B 站在放） */
+    public static AudioText.Source extractor(String dump, int app, boolean viaPlayer) {
         boolean mine = false;
         int system = -1;
         AudioText.Source other = null;
@@ -164,7 +213,7 @@ public final class AudioDump {
             if (m.find()) {
                 int pid = Integer.parseInt(m.group(1));
                 byApp = pid == app;
-                mine = m.group(2).equals("active") && (byApp || pid == system);
+                mine = m.group(2).equals("active") && (byApp || viaPlayer && pid == system);
                 continue;
             }
             if (!mine || !line.contains("track {")) continue;

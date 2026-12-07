@@ -24,6 +24,7 @@ STR = min(HOOK.index(t) for t in (b'debug.mio.dolby.', b'DolbyFix', b'AC4 multic
 CODE = load(HOOK[:STR], AT)
 
 fails = total = 0
+LOGARGS = []   # 每次打日志的全部数字参数（x3..x7 之后在栈上）
 covered = set()
 
 
@@ -80,6 +81,7 @@ def make(props, calls):
         return len(v) if v else 0
 
     def log(c):
+        LOGARGS.append([c.x[i] & 0xffffffff for i in range(3, 8)] + [c.rd(c.sp + 8 * i, 4) for i in range(5)])
         calls.append(('log', c.x[0] & 0xffffffff, c.cstr(c.x[1]), c.cstr(c.x[2]), c.x[3] & 0xffffffff, c.x[4] & 0xffffffff, c.x[5] & 0xffffffff))
 
     def qmem(c):
@@ -628,6 +630,12 @@ def s16(v): return v - 65536 if v >= 32768 else v
 pk_pos = s16(c.rd(CTX_BASE + CTX_OUT, 2))
 pk_neg = s16(c.rd(CTX_BASE + CTX_OUT + 24, 2))
 check('dec_body 动态对象+软限幅正负', ok1 and 29491 < pk_pos < 32767 and -32767 < pk_neg < -29491, (pk_pos, pk_neg))
+CUR_G = CTX_OUT + 2230 * 12 * 2 + 2368 + 24 * 12 * 4
+g3 = [c.rd(CTX_BASE + CUR_G + (3 * 12 + k) * 4, 4) for k in range(12)]
+g4 = [c.rd(CTX_BASE + CUR_G + (4 * 12 + k) * 4, 4) for k in range(12)]
+# 正中、顶上、7 点扩散的对象左右对称；偏右后方、5 点扩散的对象（数值和逐点调 pan_point 的结果一致）
+check('dec_body 扩散对象增益（查常量表跨页时地址算对）', g3 == [0, 0, 0, 0, 0, 0, 1097, 1097, 8153, 8153, 8153, 8153]
+      and g4 == [0, 0, 0, 0, 5691, 11935, 4146, 8725, 0, 0, 0, 0], (g3, g4))
 
 # 第 2 帧：同结构渐变（ramp_code=3, raw 11bit -> ramp=2 < ns=4，同时覆盖 ramping 和 steady）
 dyn_objs2 = [dict(o) for o in dyn_objs1]
@@ -693,6 +701,67 @@ check('out_body：部分跳过+短淡入', ok and c.x[0] == 0 and c.rd(CL + 0xc,
 # 无跳过 + 长淡入 (rem >= 256)
 ok, c, calls, CL, EX, PCM = run_out(ns=260, skip=0, fade=1)
 check('out_body：长淡入(flen=256)', ok and c.x[0] == 0 and c.rd(PCM, 2) == 0 and c.rd(PCM + 128 * 24, 2) == 500 and c.rd(PCM + 259 * 24, 2) == 1000)
+
+# 9. 没有对象的流（双声道 / IMS）：第一帧解完就定这首交 2 还是 12 声道，之后不变，不重开
+OUT_CH = CTX_SZ - 8
+IMS_OAMD = bytes.fromhex('0002000c0211004426000ff108602000')   # QQ音乐 的 IMS：核心每帧给的 OAMD 只有 L/R 两个床（tests/ac4core 导出）
+FIRST_LOG = 'AC4 first frame: %u ch, OAMD %u B %08x%08x%08x%08x%08x%08x%08x%08x'
+
+
+def first_words(ob):
+    ob = (ob + bytes(32))[:32]
+    return [int.from_bytes(ob[i:i + 4], 'big') for i in range(0, 32, 4)]
+OBJ = wrap_oamd([(8, pl_dyn1)])
+for label, seq, want in (('IMS（只有 L/R 床）', [IMS_OAMD, OBJ], 2), ('没有 OAMD', [b'', OBJ], 2),
+                         ('有对象', [OBJ, IMS_OAMD, b''], 12), ('OAMD 载荷长度 0', [bytes.fromhex('00010000'), OBJ], 2), ('解不出（ISF）', [wrap_oamd([(2, build_oamd_payload(2, dyn_only=False, flg4=2))]), OBJ], 2)):
+    c, calls, W, H, DYN, IOB, NSO, CTX_BASE = make_dec_env(oamd_bytes=seq[0], ns=2, pcm_rows=[{0: 1234, 1: -567}, {0: 42, 1: 99}])
+    LOGARGS.clear()
+    run_dec(c, H, DYN, IOB, NSO, W)
+    args = list(LOGARGS)
+    first = c.rd(CTX_BASE + OUT_CH, 4)
+    o = [c.rd(CTX_BASE + CTX_OUT + 2 * k, 2) for k in range(12)]
+    for ob in seq[1:]:
+        set_oamd(c, ob)
+        run_dec(c, H, DYN, IOB, NSO, W)
+    logs = [x[3] for x in calls if x[0] == 'log']
+    good = first == want and c.rd(CTX_BASE + OUT_CH, 4) == want and logs == [FIRST_LOG] and args == [[want, len(seq[0])] + first_words(seq[0])]
+    if want == 2:
+        good = good and o == [1234, -567 & 0xffff] + [0] * 10
+    check('第一帧定声道：%s -> %d 声道，之后不变，记下 OAMD 原文' % (label, want), good, (first, c.rd(CTX_BASE + OUT_CH, 4), logs, args, o))
+
+
+def run_out2(out_ch, ns=3, skip=0, fade=0, ext_ok=True):
+    c, calls, W, H, DYN, IOB, NSO, CTX_BASE = make_dec_env()
+    CL, EX, PCM, EXTX = 0x70000, 0x71000, 0x72000, 0x73000
+    c.wr(CL + 0xc, skip, 4); c.wr(CL + 0x10, fade, 4)
+    c.wr(EX + 0x90, 12, 4); c.wr(EX + 0x94, ns, 4); c.wr(EX + 0x48, W, 8)
+    c.wr(EXTX + 0x38, 12, 4)
+    c.wr(CTX_BASE + OUT_CH, out_ch, 4)
+    for s_ in range(ns):
+        for k in range(12):
+            c.wr(CTX_BASE + CTX_OUT + (s_ * 12 + k) * 2, 100 * (s_ + 1) + k, 2)
+    for i in range(ns * 12 + 8):
+        c.wr(PCM + 2 * i, 0x7777, 2)
+    c.x[0], c.x[1], c.x[2], c.x[3] = CL, EX, PCM, 0xbad
+    c.x[19] = EXTX if ext_ok else EXTX + 4   # 调用方 ac4dec_process 把 ext 放在 x19，入口那段抄给 out_body
+    ok = run(c, 24)
+    pcm = [c.rd(PCM + 2 * i, 2) for i in range(ns * 12 + 2)]
+    return ok, c, pcm, EX, EXTX, CL
+
+ok, c, pcm, EX, EXTX, CL = run_out2(2)
+check('out_body 2 声道：只交前左右，告诉 C2 是 2 声道', ok and c.x[0] == 0 and c.rd(EX, 4) == 2 and c.rd(EXTX + 0x38, 4) == 2
+      and pcm[:6] == [100, 101, 200, 201, 300, 301] and pcm[6] == 0x7777, (pcm[:8], c.rd(EX, 4), c.rd(EXTX + 0x38, 4)))
+ok, c, pcm, EX, EXTX, CL = run_out2(12)
+check('out_body 12 声道：照旧', ok and c.rd(EX, 4) == 12 and c.rd(EXTX + 0x38, 4) == 12 and pcm[:13] == [100 + k for k in range(12)] + [200])
+ok, c, pcm, EX, EXTX, CL = run_out2(0)
+check('out_body 还没定（第一帧解码出错）：照旧 12', ok and c.rd(EX, 4) == 12 and c.rd(EXTX + 0x38, 4) == 12)
+ok, c, pcm, EX, EXTX, CL = run_out2(2, ext_ok=False)
+check('out_body 2 声道但 ext 认不出：照旧 12，不写 ext', ok and c.rd(EX, 4) == 12 and pcm[:13] == [100 + k for k in range(12)] + [200])
+ok, c, pcm, EX, EXTX, CL = run_out2(2, ns=4, skip=10, fade=1)
+check('out_body 2 声道整帧跳过：只清 2 声道那么多', ok and pcm[:8] == [0] * 8 and pcm[8] == 0x7777 and c.rd(CL + 0xc, 4) == 6, pcm[:10])
+ok, c, pcm, EX, EXTX, CL = run_out2(2, ns=6, skip=2, fade=1)
+check('out_body 2 声道部分跳过+淡入', ok and pcm[:4] == [0] * 4 and pcm[4:6] == [0, 0] and pcm[6:8] == [400 // 4, 401 // 4]
+      and pcm[12] == 0x7777 and c.rd(CL + 0xc, 4) == 0 and c.rd(CL + 0x10, 4) == 0, pcm[:14])
 
 miss = [hex(a) for a in sorted(set(CODE) - covered)]
 print('合计：', total, '项，失败', fails, '；指令共', len(CODE), '条，没跑到的', miss)

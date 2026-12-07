@@ -6,7 +6,7 @@
 
 面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
 
-当前版本：`1.3.0`（`versionCode 124`）。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.3.1`（`versionCode 125`）。原模块作者：科比；修复与增强：Andrea-lyz。
 
 > **免责声明与版权说明**：本仓库 Git 源码树仅包含原创的补丁代码、脚本、测试工具与文档，**不包含**签名私钥及 OEM 系统库；科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
@@ -16,8 +16,9 @@
 
 1. **AC-4 真 7.1.4（12 声道）全景声对象实时渲染**（`patch/hook_ac4.c`）
    - 杜比移动端 AC-4 解码核心自带的声道混音最高只到 5.1，但对象输出模式（`max=0x2fff, endp=0x2f00`）可完整解出全部 20 个动态对象 + LFE 与每帧 OAMD 三维坐标元数据。
-   - **不修改杜比解码核心本身**：仅在包装层 `.text` 末尾空白（`0x2e25c0..0x2e4000`，占用 6,132 / 6,720 字节，零重定位、零 `.data`/`.bss`）嵌入纯整数 Q14 OAMD 解析器 + Dolby 房间盒恒功率 7.1.4 渲染器（支持床声道、三维坐标与高度、5/7 点恒功率声场扩散、样本级渐变与软限幅），输出 7.1.4（`0x2d63f`）给手机空间音频做头部追踪。
+   - **不修改杜比解码核心本身**：仅在包装层 `.text` 末尾空白（`0x2e25c0..0x2e4000`，占用 6,688 / 6,720 字节，零重定位、零 `.data`/`.bss`）嵌入纯整数 Q14 OAMD 解析器 + Dolby 房间盒恒功率 7.1.4 渲染器（支持床声道、三维坐标与高度、5/7 点恒功率声场扩散、样本级渐变与软限幅），输出 7.1.4（`0x2d63f`）给手机空间音频做头部追踪。
    - 播放中切换耳机/扬声器自动在 7.1.4 与双声道间热切换；支持 `debug.mio.dolby.ac4mc` 动态控制（开机由 `config.conf` 的 `AC4_MC` 控制）。
+   - 没有对象的 AC-4（如 QQ音乐、Amazon Music 的 IMS 预渲染双耳立体声）：第一帧解完看 OAMD，只有前左右两个床就整首只交 2 声道（从第一帧起定下，不中途切换，避免播放器炸音），不再套进 12 声道壳子被空间音频二次处理。
 2. **修复 AC-4 解码服务随机崩溃**（`build.py` / `AC4DEC_FIX`）
    - 修复 `libcodec2_soft_ac4dec_dolby.so` 误调 E-AC-3 同名符号 `initexecparams` / `displaybanner` 导致越界写坏内存的问题。
 3. **配合系统空间音频与 AC-3 / E-AC-3 支持**（`patch/nuplayer.S`、`patch/hook_dms.c`、`patch/hook.c`、`module/player.sh`、`module/spat.sh`）
@@ -30,6 +31,7 @@
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
    - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态及当前音效场景）。
+   - 通知区分 AC4 IMS 与 AC4 A-JOC（读文件头 `dac4`，A-JOC 显示对象数；读不到文件时按解码器第一帧的判断标 IMS）；只认真在解码的 AC4 解码器、真在用系统播放器的应用，不再显示备着的解码器或别的应用暂停着的歌。
    - 按应用切换音效改看正在播放的应用：切到后台继续放不再退回默认；停止播放后回到可设置的「默认音效」。
    - 修复主页音效轮播上下滑动时把音效改回“动态”；均衡器曲线改为长按控制点后拖动，避免滚动时误触。
 6. **头部追踪 3D 可视化页**（`app/src/org/lunaris/dolby/headtrack/`、`app/src/org/lunaris/dolby/info/SpatialBridge.java`）
@@ -84,7 +86,7 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 ```
 
 - **实时姿态**：优先走上面的原生桥，约 60Hz，和耳机里听到的声场同一份数据。桥不可用时依次退回：App 直接注册 `TYPE_HEAD_TRACKER` 传感器 → 通过 `audioinfo headpose` 轮询 `dumpsys sensorservice`。
-- **状态**：`audioinfo spatial` 摘取 `dumpsys media.audio_policy` 的 Spatializer 段（级别、头追期望/实际模式、自动回正阈值、最近一次系统回正），用来决定底栏是否显示“追踪”，并让画面跟着系统自动回正；声道格式与编码复用“音频信息”通知的 `flinger` / `codecs` 解析，每 2 秒刷新。
+- **状态**：`audioinfo spatial` 摘取 `dumpsys media.audio_policy` 的 Spatializer 段（级别、头追期望/实际模式、自动回正阈值、最近一次系统回正），用来决定底栏是否显示“追踪”，并让画面跟着系统自动回正；声道格式与编码复用“音频信息”通知的 `flinger` / `codecs` 解析，每 2 秒刷新；AC4 用 `audioinfo ac4` 去掉只是备着、不在解码的解码器（结果缓存，最多 6 秒问一次）。
 - **耗电**：只有这一页可见且 App 在前台时才拉起原生桥、注册传感器和轮询；切走、退后台立即全部停掉。
 - **声场复原**：`spatial_bridge` 是 `audioinfo` 里唯一会改动系统声场的命令。关开关、离开页面、退后台、连接断开、桥进程收到 SIGTERM 或退出时，都会把 `GlobalTransform` 清零并注销回调；桥重连后自动补回当前锁定/模拟的角度。
 - **坐标系**：系统头追按 AOSP libheadtracking 约定（+X 前、+Y 左、+Z 上），画面世界系为 +X 右耳、+Y 头顶、-Z 正前；两者互转在 `QuatMath.fromHeadTrackerVec` / `toHeadTrackerVec`，由 `tests/java/HeadTrackTest.java` 覆盖（含“锁定后被锁声道正对鼻尖”“推给系统的变换往返一致”）。
@@ -150,7 +152,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
   https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip
 
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
-python3 build.py              # 生成 dist/dolby_pjz110_fix-1.3.0.zip
+python3 build.py              # 生成 dist/dolby_pjz110_fix-1.3.1.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1524 项，100% 指令覆盖）
 bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 项）
 ```
@@ -216,7 +218,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 �
    - 使用 `tests/ac4core/` 直接在目标机 `/data/local/tmp` 调用目标 `libcodec2_soft_ac4dec_dolby.so`，测试 `max=0x2fff, endp=0x2f00, q8=0` 是否能正常解出多路对象与每帧 OAMD（2360 字节左右）。
    - **关键约束**：杜比 AC-4 解码核心受自校验/签名保护，**切勿修改核心代码段或 `.rodata`**，所有补丁必须只落在非核心包装层（`ac4dec_wrapper_*`、`Ac4DecClient`、`C2SoftAc4Dec`）及 `.text` 末尾空闲区。
 2. **重定位 `libcodec2_soft_ac4dec_dolby.so`（`patch/hook_ac4.*` & `build.py`）**：
-   - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,132 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
+   - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,688 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
    - 更新 `patch/hook_ac4.ld` 中的 10 个外部符号地址（`sys_prop_get`、`log_print`、`orig_query_mem`、`orig_decode`、`orig_get_oamd`、`orig_processac4output`、`client_open`、`client_close`、`memcpy`、`memset`）。
    - 更新 `build.py` 的 `AC4_MC`（8 处入口表跳转）、`AC4_ROOM`（64 KB 输出缓冲余量放大到 53,521 字节）、`AC4_CLIENT_FIX`（声道指针表扩容到 128 字节及 `processac4output` 栈帧偏移）以及 `AC4DEC_FIX`（如目标库也存在与 E-AC-3 同名符号冲突）。
    - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。

@@ -1,6 +1,8 @@
 // 给杜比 App 的“音频信息”通知提供系统状态。以 root 运行，一问一答，平时睡着不耗电。
 // 只回答杜比 App 自己（按连接方的 uid 认人）；只会做下面这几件固定的事，不接受任意命令：
 //   flinger / codecs / extractor / bluetooth / spatial / headpose  系统音频、空间音频与头部姿态状态
+//   player                                     在用系统播放器（MediaPlayer）的应用进程号，一行一个（不给别的）
+//   ac4                                        真在解码的 AC4 解码器个数、其中第一帧判成没有对象（IMS）的个数（只回数字）
 //   files <进程>                               该应用和系统播放服务在公共存储里开着的音频文件（只给编号，不给名字）
 //   open <进程> <描述符> <编号>                 把其中一个文件以只读方式交给 App 去认格式
 //   quiet                                      关掉“杜比后台服务”那条通知
@@ -43,6 +45,15 @@
 #endif
 #ifndef APP_PROCESS
 #define APP_PROCESS "/system/bin/app_process"
+#endif
+#ifndef PROC
+#define PROC "/proc"
+#endif
+#ifndef LOGCAT
+#define LOGCAT "/system/bin/logcat"
+#endif
+#ifndef LOGS_DIR
+#define LOGS_DIR "/data/adb/dolby_pjz110_fix/logs"
 #endif
 #define MAX_OUT (2 << 20)
 
@@ -166,6 +177,136 @@ static void extractor(int s) {
         p = e ? e + 1 : NULL;
     }
     free(b);
+}
+
+// 在用系统播放器的应用：只回进程号（dumpsys 里还有来源网址、文件名，不给）
+static void player(int s) {
+    size_t n;
+    char *b = dumpsys("media.player", &n);
+    for (char *p = b; p && (p = strstr(p, "AttributionSource(")); ) {
+        char *e = strchr(p, '\n');
+        if (e) *e = 0;
+        char *q = strstr(p, "{pid: ");
+        if (q) {
+            char out[24];
+            int pid = atoi(q + 6);
+            if (pid > 0) { snprintf(out, sizeof out, "%d\n", pid); send_text(s, out); }
+        }
+        p = e ? e + 1 : NULL;
+    }
+    free(b);
+}
+
+// 线程从开始到现在实际跑了多少纳秒（schedstat 第一项）；读不到是 0
+static unsigned long long thread_run(int pid, int t) {
+    char p[96];
+    unsigned long long v = 0;
+    snprintf(p, sizeof p, PROC "/%d/task/%d/schedstat", pid, t);
+    FILE *f = fopen(p, "re");
+    if (f) { if (fscanf(f, "%llu", &v) != 1) v = 0; fclose(f); }
+    return v;
+}
+
+// 解码器第一帧的判断（AC4 钩子在 12 声道模式下打的 "AC4 first frame: N ch"，N=2 即没有对象，如 IMS），按线程记住：
+// 系统日志只留几分钟，模块的日志文件又是成块写的（最新几行可能好几分钟都不落盘），两边都看，记在这里。
+static struct { int pid, tid, ch; } first[16];
+
+// 一份日志里同一个线程取最后一行（最新）；记进 first[] 时已经知道的不改
+static void learn_first(const char *text, int pid, const int *tid, int n) {
+    int got[16];
+    for (int k = 0; k < n; k++) got[k] = 0;
+    for (const char *p = text; p && *p; ) {
+        const char *e = strchr(p, '\n'), *m = strstr(p, "AC4 first frame: ");
+        int lp = 0, t = 0, ch = 0, k = n;
+        if (m && (!e || m < e) && sscanf(p, "%*s %*s %d %d", &lp, &t) == 2 && lp == pid && sscanf(m + 17, "%d", &ch) == 1 && ch > 0)
+            for (k = 0; k < n && tid[k] != t; k++) {}   // 只记现在还在的 AC4 线程，旧的不占位置
+        if (k < n) got[k] = ch;
+        p = e ? e + 1 : NULL;
+    }
+    for (int k = 0; k < n; k++) {
+        if (!got[k]) continue;
+        int i = 0, slot = -1;
+        for (; i < 16 && !(first[i].pid == pid && first[i].tid == tid[k]); i++) if (!first[i].tid && slot < 0) slot = i;
+        if (i == 16 && slot >= 0) { first[slot].pid = pid; first[slot].tid = tid[k]; first[slot].ch = got[k]; }
+    }
+}
+
+// 先看系统日志（最新），再看模块的日志文件（可能有同一个线程号的旧记录：线程号会循环复用），同一个线程认先看到的
+static void learn_from_logs(int pid, const int *tid, int n) {
+    char arg[32];
+    snprintf(arg, sizeof arg, "--pid=%d", pid);
+    char *argv[] = {LOGCAT, "-d", "-b", "main", "-v", "threadtime", arg, "-s", "DolbyFix:I", NULL};
+    size_t len;
+    char *b = run(argv, NULL, &len, 3000);
+    if (b) learn_first(b, pid, tid, n);
+    free(b);
+    static const char *const name[] = { LOGS_DIR "/codec.log", LOGS_DIR "/codec.log.1" };
+    for (int f = 0; f < 2; f++) {
+        FILE *fp = fopen(name[f], "re");
+        if (!fp) continue;
+        b = malloc((512 << 10) + 1);
+        len = b ? fread(b, 1, 512 << 10, fp) : 0;
+        fclose(fp);
+        if (!b) continue;
+        b[len] = 0;
+        learn_first(b, pid, tid, n);
+        free(b);
+    }
+}
+
+// AC4 解码器真在解码的有几个：杜比解码服务里每个 AC4 解码器有自己的线程（名字是 lby.ac4.decoder），
+// 在解码就会一阵一阵地占用 CPU（Amazon 约 0.4 秒一阵）。系统资源管理只记开着的解码器——Amazon 切到普通歌曲时
+// 会先建一个 AC4 解码器备着，有时连启动都做了，但一帧也不送，它的线程就一直不动。
+// 最多看 1.2 秒，一看到有线程动了就回答。
+// 只回 "ac4 <在解码的个数> <找没找到 AC4 解码器线程> <其中第一帧判成没有对象的个数>"，日志内容不外传。
+static void ac4(int s) {
+    int pid = service_pid("mio-dolby-codec"), tid[16], busy[16], n = 0, nbusy = 0, noobj = 0;
+    unsigned long long run0[16];
+    char d[64];
+    snprintf(d, sizeof d, PROC "/%d/task", pid);
+    DIR *dir = pid > 0 ? opendir(d) : NULL;
+    for (struct dirent *e; dir && n < 16 && (e = readdir(dir)); ) {
+        int t = atoi(e->d_name);
+        if (t <= 0) continue;
+        char p[96], c[32] = "";
+        snprintf(p, sizeof p, "%s/%d/comm", d, t);
+        FILE *f = fopen(p, "re");
+        if (!f) continue;
+        if (!fgets(c, sizeof c, f)) c[0] = 0;
+        fclose(f);
+        if (!strstr(c, "ac4.de")) continue;          // c2.dolby.ac4.decoder 截出来的名字
+        if (!(run0[n] = thread_run(pid, t))) continue;
+        busy[n] = 0;
+        tid[n++] = t;
+    }
+    if (dir) closedir(dir);
+    for (int k = 0; n && !nbusy && k < 12; k++) {
+        usleep(100000);
+        for (int i = 0; i < n; i++) {
+            unsigned long long v = thread_run(pid, tid[i]);
+            if (v && v != run0[i]) { busy[i] = 1; nbusy++; }   // 释放掉了（读不到）不算
+        }
+    }
+    // 忘掉已经没有的线程（换了解码服务进程也一样）
+    for (int j = 0; j < 16; j++) {
+        int live = 0;
+        for (int i = 0; i < n; i++) live |= first[j].pid == pid && first[j].tid == tid[i];
+        if (!live) first[j].pid = first[j].tid = first[j].ch = 0;
+    }
+    int unknown = 0;                                  // 在解码的线程里还有没记住判断的，才去翻日志
+    for (int i = 0; i < n; i++) {
+        int known = 0;
+        for (int j = 0; busy[i] && j < 16; j++) known |= first[j].tid == tid[i];
+        unknown |= busy[i] && !known;
+    }
+    if (unknown) learn_from_logs(pid, tid, n);
+    if (nbusy) {
+        for (int i = 0; i < n; i++)
+            for (int j = 0; busy[i] && j < 16; j++) if (first[j].tid == tid[i] && first[j].ch == 2) { noobj++; break; }
+    }
+    char out[48];
+    snprintf(out, sizeof out, "ac4 %d %d %d\n", nbusy, n > 0, noobj);
+    send_text(s, out);
 }
 
 static void bluetooth(int s) {
@@ -454,6 +595,8 @@ static void serve(int s) {
     else if (!strcmp(q, "codecs")) codecs(s);
     else if (!strcmp(q, "extractor")) extractor(s);
     else if (!strcmp(q, "bluetooth")) bluetooth(s);
+    else if (!strcmp(q, "player")) player(s);
+    else if (!strcmp(q, "ac4")) ac4(s);
     else if (!strcmp(q, "spatial")) spatial(s);
     else if (!strcmp(q, "headpose")) headpose(s);
     else if (!strcmp(q, "spatial_bridge")) spatial_bridge(s);

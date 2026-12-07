@@ -13,6 +13,18 @@ public final class AudioText {
         public int channels, rate, bits;
         public long bitrate;
         public boolean average;      // 码率是用文件大小除以时长算的
+        public int objects;          // AC4 A-JOC 还原出的对象数（dac4 里写的）
+    }
+
+    /**
+     * 读不到文件（如 Amazon 的流加了 DRM、不在本地开文件）、但杜比 AC4 解码器第一帧判成没有对象时，按 AC4 IMS 显示；
+     * 读到了文件就以文件为准。
+     */
+    public static Source orDecoderIms(Source src, String codec, boolean noObjects) {
+        if (src != null || !noObjects || codec == null || !"AC4".equals(AudioNames.codecKind(codec))) return src;
+        Source s = new Source();
+        s.kind = "AC4 IMS";
+        return s;
     }
 
     // 系统展开的通知最多 10 行，所以每一行都要尽量短
@@ -44,6 +56,7 @@ public final class AudioText {
         if (codec != null) {
             kind = AudioNames.codecKind(codec);
             if (src != null && "E-AC3".equals(kind) && "E-AC3 JOC".equals(src.kind)) kind = src.kind;
+            if (src != null && "AC4".equals(kind) && src.kind != null && src.kind.startsWith("AC4 ")) kind = src.kind;
             by = codec.contains("dolby") ? "杜比解码器" : "系统解码器";
         } else if (hard != null) {
             kind = hard;
@@ -72,8 +85,13 @@ public final class AudioText {
         t.lines.add("解码器：" + (kind != null ? kind + "（" + by + "）" : by));
 
         StringBuilder c = new StringBuilder("声道：");
-        if (src != null && src.channels > 0 && src.channels != chN) c.append(src.channels).append(" → ");
-        c.append(ch != null ? ch : "未知");
+        // AC4 的 MP4 音轨头里声道数规定写 2，不代表内容（对象流也写 2），不显示
+        boolean objs = src != null && src.objects > 0 && kind != null && kind.startsWith("AC4");
+        if (objs) c.append(src.objects).append(" 对象 → ");
+        else if (src != null && src.channels > 0 && src.channels != chN && (kind == null || !kind.startsWith("AC4"))) c.append(src.channels).append(" → ");
+        // 前面写了对象数时只写布局名（“7.1.4”），声道数标题里有，免得一行放不下
+        if (objs && ch != null && ch.indexOf('（') > 0 && ch.endsWith("）")) c.append(ch, ch.indexOf('（') + 1, ch.length() - 1);
+        else c.append(ch != null ? ch : "未知");
         int out = AudioDump.channels(p.halMask);
         // 走空间音频的输出不等于被处理：双声道可能只是从那里经过，要看标记
         boolean spatial = p.threadType == 7 && (chN > 2 || "2".equals(spat) || "3".equals(spat));

@@ -35,12 +35,17 @@ public final class AudioFiles {
     /**
      * 只有一个就是它；有好几个时，看哪个在往前读；都没动就保持上次的；还分不清就不猜。
      *
-     * @param app 播放应用的进程号；应用自己没开文件时，才看系统播放服务开的
+     * @param app 播放应用的进程号；应用自己没开文件、而且在用系统播放器时，才看系统播放服务开的
      */
     public static Entry pick(List<Entry> now, List<Entry> before, Entry last, int app) {
+        return pick(now, before, last, app, true);
+    }
+
+    /** @param viaPlayer 这个应用在用系统播放器（MediaPlayer）；不是的话，系统播放服务开着的是别的应用的文件（例如暂停的 Salt） */
+    public static Entry pick(List<Entry> now, List<Entry> before, Entry last, int app, boolean viaPlayer) {
         List<Entry> c = new ArrayList<>();
         for (Entry e : now) if (e.pid == app) c.add(e);
-        if (c.isEmpty()) c = now;
+        if (c.isEmpty() && viaPlayer) c = now;
         if (c.isEmpty()) return null;
         boolean one = true;
         for (Entry e : c) if (e.inode != c.get(0).inode) one = false;
