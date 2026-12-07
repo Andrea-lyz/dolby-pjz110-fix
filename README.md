@@ -176,7 +176,61 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 �
 
 ## 移植适配其他机型与系统版本
 
-本工程把所有依赖特定机型/ROM 的校验值和偏移量集中在少数几个位置，移植难度按改动范围分为三档：
+本工程把所有依赖特定机型/ROM 的校验值和偏移量集中在少数几个位置。你可以直接用下面的 **AI 自动适配提示词** 让 AI 只读检测你的手机并生成对应机型与元模块的版本，也可以按后面的三档手工清单自行移植。
+
+### 快速方式：交给 AI 只读手机自动适配（推荐）
+
+**准备条件**：
+1. 电脑已克隆本仓库，并准备好底包 `一加13官方c17103杜比全景+解码器_KSU_1.zip`（或你要移植的同系列杜比底包）、`adb`、Python 3、JDK 21 与 Android NDK 29。
+2. 手机已开启 USB 调试连上电脑，且已获取 Root 权限（KernelSU / APatch / Magisk）。
+3. 用任意支持终端工具的 AI 编程助手打开本仓库目录，**完整复制下方提示词发给 AI**（全程先只读采集，未经你确认不会修改手机或刷入任何文件）：
+
+```text
+请帮我把当前仓库的「杜比全景+解码器」模块移植适配到我现在通过 ADB 连接的这台手机。
+
+【硬性安全规则】
+1. 采集与分析阶段对手机严格【只读】：只允许执行 `adb shell` 只读查询与 `adb pull` 拉取系统文件到电脑本地工作区，严禁写入/修改手机任何分区、严禁修改系统属性、严禁刷入模块或重启手机。
+2. 严禁修改杜比 AC-4 解码核心本身的代码段或 `.rodata`（核心有自校验，改动会导致静音或崩溃），所有补丁只允许落在包装层或独立代码段空白区。
+3. 必须完整保留 `early.sh` / `gate.sh` / `service.sh` 的开机计数、版本指纹锁定与失败自动停用保护，防止变砖或卡开机。
+4. 在改动仓库代码前，必须先给我一份清晰的适配诊断报告并让我确认方案（尤其是元模块适配方式与底包选择）。
+
+【第 1 步：只读采集手机环境（通过 adb shell su）】
+请依次只读检查以下信息并汇总：
+1. 设备与系统：`ro.product.model`、`ro.product.device`、`ro.build.version.sdk`、`ro.build.version.release`、`ro.build.fingerprint`、`ro.boot.slot_suffix`。
+2. Root 与当前元模块（支持按我当前元模块自动适配）：
+   - 检测 Root 方案（KernelSU / APatch / Magisk），检查 `/data/adb/ksud initrc --help` 与 `/data/adb/ksu/bin/busybox` 是否可用。
+   - 读取 `/data/adb/metamodule` 指向路径及其 `module.prop`（以及 `/data/adb/modules/` 下的挂载类元模块，如 NoMount、meta-overlayfs、magic_mount / meta-magic_mount、meta-hybrid、Mountify 等），识别我当前正在使用的元模块与版本。
+3. 原厂 VINTF 清单与音效配置（计算 SHA-256 并检查路径是否存在、是否已含杜比声明）：
+   - `/system_ext/etc/vintf/manifest.xml`
+   - `/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml`（若不存在，排查 `/vendor/etc/vintf/manifest/` 下实际清单文件）
+   - `/odm/etc/audio_effects_config.xml` 及 `/vendor/etc/audio/**/audio_effects_config*.xml`
+   - `/odm/etc/dolby/dax-default.xml`、`/vendor/etc/dolby/`、OPLUS 音效中心包名是否存在。
+4. 文件冲突排查：对比本模块 `files.tsv`（或 `build.py` 产出的目标路径），检查手机 `/system_ext/lib64/`、`/vendor/lib64/`、`/system_ext/priv-app/` 是否已存在同名文件。
+5. 系统播放器库（可选补丁）：检查 `/system_ext/lib64/liboplusmediaplayerservice.so` 与 `/system/lib64/libmediaplayerservice.so` 是否存在并拉取到本仓库 `stock/` 目录，计算 SHA-256。
+6. 空间音频与音频服务格式：只读抓取 `dumpsys media.audio_flinger`、`dumpsys media.audio_policy`（Spatializer 段）、`dumpsys sensorservice`（head_tracker 段）、`dumpsys bluetooth_manager`（`mCodecConfig` 行），并检查当前系统空间音频日志 tag（是否仍为 `OplusSpatEffect_AIDL`）。
+
+【第 2 步：输出适配诊断报告并让我确认】
+基于只读结果，向我汇报：
+1. 属于 README 中的哪一档移植（OTA 小更新 / 同系新机型 / 不同版本杜比库），列出全部差异与潜在冲突。
+2. **元模块适配选项**（按我手机当前检测到的元模块给出推荐方案并让我确认）：
+   - 若当前是 **NoMount**：沿用 `NoMount` 校验、`gate.sh` 的 `nm rule add` 换接与零新建目录防检测布局，按需更新 `NM_DIR` / `NM_MIN`。
+   - 若当前是 **meta-overlayfs / magic_mount / meta-hybrid / Magisk 等其他元模块**（或我想切换到其他元模块）：说明如何移除/替换 `common.sh` 中的 `nomount_problem`、`customize.sh` 中的 `nm rule list` 校验，以及 `gate.sh` 中如何跳过 `nm rule add` 换接（保留 `early.sh` 只读 bind mount 或按目标元模块机制安全挂载），同时保留 `files.tsv` 到位检查与防变砖回退。
+   - 若不是 KernelSU（无 `initrc`）：说明 `initrc/dolby.rc` 服务启动方式的替代方案或限制。
+3. VINTF / `audio_effects_config.xml` 合并方案、系统播放器补丁（定位新偏移或暂安全跳过）、`spat.sh` / `audioinfo` 格式适配项。
+
+【第 3 步：等我确认后，在本地新建分支完成适配与全量离线测试】
+1. 新建适配分支（如 `port/<model>-sdk<sdk>`），按确认的方案修改 `build.py`、`module/`、`patch/`、`app/` 及对应测试，确保 `module/` 下全部文件为 LF 换行。
+2. 若需重定位 `liboplusmediaplayerservice.so` / `libmediaplayerservice.so`，用 NDK `llvm-objdump` 反汇编精确定位并同步更新 `build.py` 与 `patch/nuplayer.ld`；不确定时先安全跳过，绝不盲猜偏移。
+3. 在电脑上跑通全部离线构建与回归测试并汇报结果：
+   - `bash patch/build_hook.sh`（确认 0 重定位、无 `.data`/`.bss`/`.got`、`hook_ac4.bin <= 6720` 字节）
+   - `python3 build_app.py` 与 `python3 build.py`
+   - `python3 patch/run_hook_ac4.py` 与 `python3 patch/run_hook_dms.py`（0 失败且 100% 指令覆盖）
+   - `python3 tests/test_audioinfo.py app/helper/audioinfo.c` 与 `python3 tests/run_java.py`
+   - `bash tests/simulate.sh`（同步更新测试中的机型、校验值与元模块断言）
+
+【第 4 步：交付】
+测试全绿后告诉我生成好的 `dist/*.zip` 路径、SHA-256、具体改动清单以及刷入后的真机验收步骤；未经我明确同意不要执行刷入或重启。
+```
 
 ### 场景一：同一机型系统 OTA 小更新（PJZ110 / ColorOS 17）
 
