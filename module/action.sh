@@ -49,7 +49,13 @@ if [ "$(conf AC4_MC)" = 0 ]; then echo 'AC4：设置为一直双声道'
 elif [ "$(conf FIX_SPAT)" = 0 ]; then echo 'AC4：一直双声道（要 FIX_SPAT=1 才会输出 7.1.4）'
 elif [ "$(getprop debug.mio.dolby.ac4mc)" = 12 ]; then
     if [ "$(getprop debug.mio.dolby.ac4ims)" = 1 ]; then i='也交给空间音频'; else i='原样双声道'; fi
-    echo "AC4：耳机空间音频开着时输出 7.1.4（12 声道）；没有对象的（IMS）$i"
+    case "$(getprop debug.mio.dolby.ac4tune)" in
+        1) t='调音 1（清澈均衡）' ;;
+        2) t='调音 2（贴近杜比）' ;;
+        3) t='调音 3（高响厚实）' ;;
+        *) t='调音关' ;;
+    esac
+    echo "AC4：耳机空间音频开着时输出 7.1.4（12 声道）；没有对象的（IMS）$i，$t"
 elif [ "$(getprop debug.mio.dolby.ac4mc)" = 6 ]; then echo 'AC4：耳机空间音频开着时输出 5.1'
 else echo 'AC4：本次开机没打开多声道（模块本次没生效，或开机脚本还没跑）'; fi
 if [ "$(conf AUDIO_INFO)" = 0 ]; then echo '音频信息：设置为不提供'

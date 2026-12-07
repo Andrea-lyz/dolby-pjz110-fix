@@ -65,6 +65,8 @@ for k in FREEZE_OPLUS FIX_AC3 FIX_SPAT AC4_MC AC4_IMS AUDIO_INFO SAVE_LOG; do
     old=$(sed -n "s/^$k=\([01]\).*/\1/p" "/data/adb/modules/$ID/config.conf" 2>/dev/null | tail -n 1)
     [ -z "$old" ] || sed -i "s/^$k=.*/$k=$old/" "$MODPATH/config.conf"
 done
+old=$(sed -n 's/^AC4_TUNE=\([0-3]\).*/\1/p' "/data/adb/modules/$ID/config.conf" 2>/dev/null | tail -n 1)
+[ -z "$old" ] || sed -i "s/^AC4_TUNE=.*/AC4_TUNE=$old/" "$MODPATH/config.conf"
 
 # 默认不加载；开机检查通过后由 post-fs-data.sh 打开
 touch "$MODPATH/skip_mount"

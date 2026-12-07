@@ -158,20 +158,27 @@
 - 杜比 App versionCode 21；模块 `1.3.1`（`versionCode 125`）；补丁代码 6688 / 6720 字节。
 - 电脑测试：`patch/run_hook_ac4.py` 1536 项、1543 条指令全覆盖；后台小程序 42 项；`tests/simulate.sh` 183 项、`tests/run_java.py` 全过。
 
-## 1.3.2（正式版）：没有对象的 AC4（IMS）默认重新交给空间音频；config.conf 的 AC4_IMS 可改回原样双声道
-- 起因：1.3.1 起 IMS（QQ音乐、Amazon Music 的杜比全景声）只交 2 声道。这台手机的空间音频不处理双声道，杜比音效（DAP）又只挂在普通混音输出上、不在空间音频那条线上，所以 IMS 两样都没经过：同音量下偏小、发飘、不厚。
+## 1.3.2（正式版）：AC4 IMS 内置实时调音（默认 2 档）与双声道直通（AC4_IMS 默认 0）；杜比 App 高级页实时控制
+- 起因：1.3.1 起 IMS（QQ音乐、Amazon Music 的杜比全景声）只交 2 声道，真机对比 `AC4_IMS=0` 与 `1` 在相同音量（50）下听感几乎一致、整体都偏轻偏薄。根因在于普通立体声走 `MIXER` 线程经过杜比 DAP（原厂 `dax-default.xml` 耳机默认开 `160 Hz +6 dB` 低音增强、`+2 dB` Volmax 与用户 EQ），而 AC4 走 `SPATIALIZER` 线程完全绕过 DAP，同时 Atmos 母带响度约 `-18 LUFS`（比普通立体声低 6–9 dB）。
 - 试过让解码器自己做杜比处理，在手机上用 `tests/ac4core` 直接调解码核心实测，没用，已放弃：
   - 对象模式和两种双声道模式（`0x200`、`0x210`）解同一首 IMS，音量和频谱相差不超过 0.2 dB；对象模式晚 768 个采样（16 毫秒），对齐后残差 −25.8 dB，是同一个声音。
   - 对象模式下设动态范围控制（DRC）和 DAP 参数，核心返回 2，不接受。
   - 包装层的智能均衡（IEQ）：手机上默认是档位 0、强度 6，结果和关掉一样；档位 1、强度 10 是低频 −0.9、中频 −1.4、高频 +2.5 dB（更亮，不更厚）；档位 2 低频只多 0.3 dB。
-- 现在：`config.conf` 新增 `AC4_IMS`，默认 `1`。没有对象的 AC4 第一帧照样判定，但仍交 12 声道，左右放在前左右两个位置，由空间音频渲染成两只前方的虚拟音箱——也就是 1.3.0 的声音（更响、更厚，转头有效）。设 `0` 回到 1.3.1：只交 2 声道，原样送出杜比做好的双耳声（更开阔，偏轻）。要 `AC4_MC=1` 才有用；开机由 `service.sh` 设 `debug.mio.dolby.ac4ims=1`，补丁每首第一帧读一次，改了 `config.conf` 重启生效。有对象的 AC4（A-JOC）不受影响。
-- 解码日志第一帧那行改成“AC4 first frame: 声道数 ch, objects 0/1”（不再打 OAMD 原文）；后台小程序的 `ac4` 命令按 objects 判断 IMS，1.3.1 的旧写法（2 声道就是没对象）照样认。
-- 音频信息通知：IMS 交给空间音频时写“AC4 IMS · 12 声道 · 48kHz”“声道：2 → 7.1.4 → 空间音频 → 2”；原样双声道时照旧“声道：2（立体声）”。
-- 模块操作按钮的说明里写出 IMS 是“也交给空间音频”还是“原样双声道”。
-- 电脑测试工具 `tests/ac4core` 新增参数：`trl`、`drct`、`ieq`、`ieqp`、`angle`（改包装层的目标响度、DRC、IEQ 强度和档位、音箱角度），`sw=N endp2=X`（第 N 次解码后换输出模式）。
-- 杜比 App versionCode 22；模块 `1.3.2`（`versionCode 126`）；补丁代码 6584 / 6720 字节。
-- 电脑测试：`patch/run_hook_ac4.py` 1541 项、1519 条指令全覆盖；后台小程序 43 项；`tests/simulate.sh` 186 项、`tests/run_java.py` 全过。
-- 真机：还没对比听过。
+- **AC4 IMS 实时内置调音（`AC4_TUNE`，默认 `2`）**：
+  - 在 `hook_ac4.c` 输出 PCM、过 `soft_limit()`（-0.92 dB 软限幅）前新增纯整数 48 kHz 双级 Q28 Biquad EQ（Low-Shelf 含整体增益 + 550–560 Hz 凹谷去闷），左右声道完全一致（100% 保持原双耳 ILD/ITD 声像）：
+    - `0` 关闭（原声直通，零开销）
+    - `1` 清澈均衡（+6.0 dB，165 Hz +2.5 dB，560 Hz -2.5 dB）
+    - `2` 贴近杜比动态 EQ（**默认**，+7.5 dB，175 Hz +2.0 dB，560 Hz -3.0 dB，真机对比与普通 FLAC + 杜比最贴近）
+    - `3` 高响厚实（+9.0 dB，180 Hz +2.5 dB，550 Hz -3.5 dB，软限幅防削波）
+  - **仅对没有对象的 AC4（IMS）生效**，有对象的 7.1.4 A-JOC 不经过调音（真机确认 A-JOC 本身已够响，再叠加会过冲）。
+  - 播放中每 12 帧（约 0.25–0.5 秒）重读 `debug.mio.dolby.ac4tune`，切换档位自动清空滤波状态并记录 `AC4 tune: N`，无需切歌或重启。
+- **`AC4_IMS` 开关（默认 `0`）**：没有对象的 AC4 默认原样交 2 声道双耳直通（不二次虚拟化）；设 `1` 可交 12 声道给手机空间音频渲染（支持转头），下一首歌生效。要 `AC4_MC=1` 才有用。
+- **杜比 App「高级」页实时设置**：新增「AC4 全景声（IMS）」卡片（`Ac4SettingsRow.java`），内置「IMS 交给空间音频」开关与「IMS 调音」4 档分段按钮；通过 `audioinfo` 后台小程序新增的固定命令 `ac4cfg`、`set_ac4ims <0|1>`、`set_ac4tune <0|1|2|3>`（仍仅认杜比 App UID）即时 `setprop` 并原子持久化到 `config.conf`。
+- 解码日志第一帧那行改为“AC4 first frame: 声道数 ch, objects 0/1”；后台小程序 `ac4` 命令按 `objects` 判 IMS（兼容 1.3.1 旧格式）；音频信息通知与模块操作按钮同步展示 `AC4_IMS` 与 `AC4_TUNE` 状态。
+- 电脑测试工具 `tests/ac4core` 新增参数：`trl`、`drct`、`ieq`、`ieqp`、`angle`、`sw=N endp2=X`；`patch/a64sim.py` 补齐 `bics`、`ldpsw`。
+- 杜比 App versionCode 23；模块 `1.3.2`（`versionCode 126`）；补丁代码 6,712 / 6,720 字节（零重定位、零 `.data`/`.bss`）。
+- 电脑测试：`patch/run_hook_ac4.py` 1,551 项、1,511 条指令 100% 覆盖；后台小程序 `test_audioinfo.py`、`tests/simulate.sh`、`tests/run_java.py` 全过。
+- 真机（2026-12-07，PJZ110 · Amazon Music AC4 IMS / A-JOC）：引导式实时调教对比确认 V2 档位 2 与普通 FLAC + 杜比最贴近，A-JOC 保持原声不过冲；实时切档 `AC4 tune: 0/1/2/3` 秒生效、无崩溃。
 
 ## 没测过
 有线（USB-C）耳机；扬声器下开空间音频；双声道 E-AC3 配合空间音频时不加环绕；QQ音乐里 AC4 播放中换声道（Salt 已测）。

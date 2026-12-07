@@ -25,13 +25,19 @@ esac
 """)
 app = w + '/app_process'
 open(app, 'w').write('#!/bin/bash\necho "ok $CLASSPATH $*"\n')
-os.chmod(fake, 0o755); os.chmod(app, 0o755)
+sp_bin = w + '/setprop'
+pfile = w + '/props.txt'
+cfile = w + '/config.conf'
+open(sp_bin, 'w').write('#!/bin/bash\necho "$1=$2" >> "%s"\n' % pfile)
+open(pfile, 'w').write('debug.mio.dolby.ac4mc=12\ndebug.mio.dolby.ac4ims=0\ndebug.mio.dolby.ac4tune=2\n')
+open(cfile, 'w').write('# keep comment\nAC4_MC=1\nAC4_IMS=0\nAC4_TUNE=2\nSAVE_LOG=1\n')
+os.chmod(fake, 0o755); os.chmod(app, 0o755); os.chmod(sp_bin, 0o755)
 name = 'dolby_test_%d' % os.getpid()
 exe = w + '/audioinfo'
 q = lambda k, v: '-D%s="%s"' % (k, v)
 def build(out, data):
     subprocess.check_call(['gcc', '-O1', '-g', '-fsanitize=address,undefined', '-Wall', '-Wextra', '-Wno-unused-result', '-D_GNU_SOURCE', '-include', 'stddef.h', '-include', 'strings.h', q('SOCKET_NAME', name), q('APP_DATA', data),
-                           q('DUMPSYS', fake), q('APP_PROCESS', app), q('MUSIC', music), q('PROC', w + '/proc'), q('LOGCAT', w + '/logcat'), q('LOGS_DIR', w + '/logs'), src, '-o', out])
+                           q('DUMPSYS', fake), q('APP_PROCESS', app), q('MUSIC', music), q('PROC', w + '/proc'), q('LOGCAT', w + '/logcat'), q('LOGS_DIR', w + '/logs'), q('SETPROP', sp_bin), q('MODULE_CONF', cfile), src, '-o', out])
 # 假的 logcat：记下参数，吐出 logcat.out；假的模块日志：旧的线程、别的进程的同号线程、同一线程更早的记录
 open(w + '/logcat', 'w').write('#!/bin/bash\necho "$*" > %s/logcat.args\ncat %s/logcat.out 2>/dev/null\n' % (w, w))
 os.chmod(w + '/logcat', 0o755)
@@ -67,7 +73,7 @@ open(w + '/private/d.flac', 'wb').write(b'secret')
 os.mkfifo(music + 'e.flac')
 fs = [open(music + 'a.flac', 'rb', buffering=0), open(music + 'b.m4a', 'rb', buffering=0), open(music + 'c.txt', 'rb'), open(w + '/private/d.flac', 'rb'), os.fdopen(os.open(music + 'e.flac', os.O_RDONLY | os.O_NONBLOCK), 'rb')]
 fs[0].read(1234)
-env = dict(os.environ, media='0', mediaextractor='0', ASAN_OPTIONS='detect_leaks=0', **{'mio-dolby-codec': '2738'})
+env = dict(os.environ, media='0', mediaextractor='0', PROP_FILE=pfile, ASAN_OPTIONS='detect_leaks=0', **{'mio-dolby-codec': '2738'})
 good = bad = 0
 def ok(what, cond, detail=None):
     global good, bad
@@ -127,6 +133,12 @@ try:
     ok('AC4：AC4 线程都不动就是 0（Amazon 备着的那个），别的解码器在跑不算', r == b'ac4 0 1 0\n' and 1.0 < time.time() - t0 < 3, r)
     for t in (12171, 5000, 6000, 7100): shutil.rmtree(TASK + str(t))
     ok('AC4：没有 AC4 线程就说不知道', ask('ac4')[0] == b'ac4 0 0 0\n')
+    ok('ac4cfg：读取初始 IMS/调音/多声道状态', ask('ac4cfg')[0] == b'ac4cfg 0 2 1\n')
+    ok('set_ac4ims 1：实时写属性并同步 config.conf', ask('set_ac4ims 1')[0] == b'ok\n' and ask('ac4cfg')[0] == b'ac4cfg 1 2 1\n' and 'AC4_IMS=1\n' in open(cfile).read() and '# keep comment\n' in open(cfile).read())
+    ok('set_ac4tune 3：实时写属性并同步 config.conf', ask('set_ac4tune 3')[0] == b'ok\n' and ask('ac4cfg')[0] == b'ac4cfg 1 3 1\n' and 'AC4_TUNE=3\n' in open(cfile).read() and 'SAVE_LOG=1\n' in open(cfile).read())
+    ok('set_ac4ims/tune 归零正常', ask('set_ac4ims 0')[0] == b'ok\n' and ask('set_ac4tune 0')[0] == b'ok\n' and ask('ac4cfg')[0] == b'ac4cfg 0 0 1\n')
+    for badq in ('set_ac4ims 2', 'set_ac4ims 10', 'set_ac4ims 1;id', 'set_ac4tune 4', 'set_ac4tune -1', 'set_ac4tune 2x'):
+        ok('乱设“%s”：拒绝执行' % badq, ask(badq)[0] == b'')
     ok('蓝牙：只要编码那一行，前面夹着空字符也读得到', ask('bluetooth')[0] == b'mCodecConfig: {codecName:LDAC}\n')
     sp = ask('spatial')[0].decode(); ok('空间音频：提取 Spatializer 头与自动回正信息，不带日志', 'Desired: WORLD_RELATIVE' in sp and 'secret' not in sp and 'autoRecenterWindowDuration: 6000' in sp and 'LastRecenterHead: 12-06 13:30:12.780' in sp)
     hp = ask('headpose')[0].decode(); ok('头部姿态：提取最新一条头追事件', 'name=Test Buds\n' in hp and 'pose=10.200000 -0.1500 -0.6900 -2.9500' in hp)

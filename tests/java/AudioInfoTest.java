@@ -244,6 +244,10 @@ public class AudioInfoTest {
         // 11. 蓝牙
         eq("蓝牙", AudioDump.bluetooth("mCodecConfig: {codecName:LDAC,mCodecType:4,mCodecPriority:1000000,mSampleRate:0x8(96000),mBitsPerSample:0x2(24),mChannelMode:0x2(STEREO)}"), "LDAC 24bit/96kHz");
         eq("蓝牙没连", AudioDump.bluetooth("nothing here"), null);
+        // 11a. AC4 IMS / 调音实时配置解析
+        eq("ac4cfg 正常：IMS=0 TUNE=2 MC=1", java.util.Arrays.toString(AudioDump.parseAc4Cfg("ac4cfg 0 2 1\n")), "[0, 2, 1]");
+        eq("ac4cfg 正常：IMS=1 TUNE=3 MC=0", java.util.Arrays.toString(AudioDump.parseAc4Cfg("ac4cfg 1 3 0")), "[1, 3, 0]");
+        eq("ac4cfg 越界/非法：返回 null", AudioDump.parseAc4Cfg("ac4cfg 2 2 1") == null && AudioDump.parseAc4Cfg("ac4cfg 0 4 1") == null && AudioDump.parseAc4Cfg("") == null, true);
         // 11b. 展开的通知最多 10 行（真机截图量出每行约 18 个汉字宽）：各种长的情况都不能超
         String[] devs = {"OPPO Enco X3", "手机扬声器", "Sony WH-1000XM5 Headphones"};
         String[] bts = {"LHDC V5 24bit/192kHz", "AptX Adaptive 24bit/96kHz", null};
