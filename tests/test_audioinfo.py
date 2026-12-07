@@ -35,7 +35,9 @@ def build(out, data):
 # 假的 logcat：记下参数，吐出 logcat.out；假的模块日志：旧的线程、别的进程的同号线程、同一线程更早的记录
 open(w + '/logcat', 'w').write('#!/bin/bash\necho "$*" > %s/logcat.args\ncat %s/logcat.out 2>/dev/null\n' % (w, w))
 os.chmod(w + '/logcat', 0o755)
-FF = lambda pid, t, ch: '12-07 01:46:34.552  %d %d I DolbyFix: AC4 first frame: %d ch, OAMD 16 B 0002000c0211004426000ff108602000\n' % (pid, t, ch)
+# 新格式（1.3.2 起）看 objects；FF 是 1.3.1 的旧格式（没有 objects，2 声道就是没有对象）
+FN = lambda pid, t, ch, obj: '12-07 12:10:01.552  %d %d I DolbyFix: AC4 first frame: %d ch, objects %d\n' % (pid, t, ch, obj)
+FF = lambda pid, t, ch:'12-07 01:46:34.552  %d %d I DolbyFix: AC4 first frame: %d ch, OAMD 16 B 0002000c0211004426000ff108602000\n' % (pid, t, ch)
 os.makedirs(w + '/logs')
 open(w + '/logs/codec.log.1', 'w').write(''.join(FF(2738, t, 2) for t in range(100, 130)))
 open(w + '/logs/codec.log', 'w').write(FF(2738, 12171, 2) + FF(2738, 12171, 12) + FF(999, 6000, 2))
@@ -100,9 +102,10 @@ try:
     d = ask('extractor')[0].decode(); ok('拆文件：去掉文件名，保留进程号', 'Song' not in d and ', pid 3588: active' in d and 'audio/eac3' in d and d.startswith('mediaserver 0\n'))
     ok('系统播放器：只给客户端进程号，不带网址和包名', ask('player')[0] == b'25329\n777\n')
     # 系统日志里 12171 判成没对象（新），模块日志文件里同号线程最后一行是 12 声道（线程号复用的旧记录）：认系统日志的
-    open(w + '/logcat.out', 'w').write('noise\n' + FF(2738, 12171, 2) + FF(2738, 5000, 12)[:40] + '\n')
+    # （新格式：12171 没对象、但按 AC4_IMS=1 交了 12 声道）
+    open(w + '/logcat.out', 'w').write('noise\n' + FN(2738, 12171, 12, 0) + FN(2738, 5000, 12, 1)[:40] + '\n')
     t0 = time.time(); r = ask('ac4')[0]
-    ok('AC4：有 AC4 线程在跑就算在解码，看到就回答；第一帧判成没对象就报出来', r == b'ac4 1 1 1\n' and time.time() - t0 < 1.5, r)
+    ok('AC4：有 AC4 线程在跑就算在解码，看到就回答；没对象就报出来（交给空间音频的 12 声道也算）', r == b'ac4 1 1 1\n' and time.time() - t0 < 1.5, r)
     ok('AC4：只看杜比解码服务的 DolbyFix 日志', open(w + '/logcat.args').read().split() == ['-d', '-b', 'main', '-v', 'threadtime', '--pid=2738', '-s', 'DolbyFix:I'])
     os.remove(w + '/logcat.out'); os.remove(w + '/logcat.args')
     ok('AC4：系统日志滚掉了也记得', ask('ac4')[0] == b'ac4 1 1 1\n')
@@ -110,15 +113,19 @@ try:
     # 换一首：12171 释放，6000 是新的 AC4 解码器在跑，只有别的进程的同号线程判过没对象：不算
     running.discard(12171); shutil.rmtree(TASK + '12171'); thread(6000, 'lby.ac4.decoder'); running.add(6000)
     ok('AC4：别的进程的同号线程不算，不知道就不报没对象', ask('ac4')[0] == b'ac4 1 1 0\n')
-    open(w + '/logcat.out', 'w').write(FF(2738, 6000, 12))
-    ok('AC4：有对象（12 声道）不报', ask('ac4')[0] == b'ac4 1 1 0\n')
+    open(w + '/logcat.out', 'w').write(FN(2738, 6000, 12, 1))
+    ok('AC4：有对象不报', ask('ac4')[0] == b'ac4 1 1 0\n')
     # 旧线程号又被用上（12171 重新出现，新的一首）：之前记的已经忘了，文件里的 12 声道才算
     thread(12171, 'lby.ac4.decoder'); running.add(12171); running.discard(6000)
     ok('AC4：线程没了就忘掉，不拿旧判断', ask('ac4')[0] == b'ac4 1 1 0\n')
-    running.discard(12171)
+    # 1.3.1 的旧格式：2 声道就是没有对象
+    running.discard(12171); thread(7100, 'lby.ac4.decoder'); running.add(7100)
+    open(w + '/logcat.out', 'w').write(FF(2738, 7100, 2))
+    ok('AC4：旧格式的 2 声道也认成没对象', ask('ac4')[0] == b'ac4 1 1 1\n')
+    running.discard(7100)
     t0 = time.time(); r = ask('ac4')[0]
     ok('AC4：AC4 线程都不动就是 0（Amazon 备着的那个），别的解码器在跑不算', r == b'ac4 0 1 0\n' and 1.0 < time.time() - t0 < 3, r)
-    for t in (12171, 5000, 6000): shutil.rmtree(TASK + str(t))
+    for t in (12171, 5000, 6000, 7100): shutil.rmtree(TASK + str(t))
     ok('AC4：没有 AC4 线程就说不知道', ask('ac4')[0] == b'ac4 0 0 0\n')
     ok('蓝牙：只要编码那一行，前面夹着空字符也读得到', ask('bluetooth')[0] == b'mCodecConfig: {codecName:LDAC}\n')
     sp = ask('spatial')[0].decode(); ok('空间音频：提取 Spatializer 头与自动回正信息，不带日志', 'Desired: WORLD_RELATIVE' in sp and 'secret' not in sp and 'autoRecenterWindowDuration: 6000' in sp and 'LastRecenterHead: 12-06 13:30:12.780' in sp)

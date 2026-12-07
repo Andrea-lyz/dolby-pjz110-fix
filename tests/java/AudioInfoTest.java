@@ -162,6 +162,15 @@ public class AudioInfoTest {
         eq("A-JOC 解码器", ta.lines.get(1), "解码器：AC4 A-JOC（杜比解码器）");
         eq("A-JOC 声道行", ta.lines.get(2), "声道：20 对象 → 7.1.4 → 空间音频 → 2");
         eq("A-JOC 声道行一行放得下", width(ta.lines.get(2)) <= 18.0, true);
+        // AC4_IMS=1：IMS 放进 7.1.4 的前左右交给空间音频（QQ音乐 读得到文件；Amazon 靠解码器判断）
+        AudioText.Source sq = new AudioText.Source();
+        sq.kind = "AC4 IMS"; sq.channels = 2; sq.rate = 48000;
+        AudioText tq = AudioText.of(p12, "c2.dolby.ac4.decoder", sq, "OPPO Enco X3", "LHDC V5 24bit/192kHz", "2", true, "QQ音乐");
+        eq("IMS 交给空间音频：标题", tq.title, "AC4 IMS · 12 声道 · 48kHz");
+        eq("IMS 交给空间音频：声道行", tq.lines.get(2), "声道：2 → 7.1.4 → 空间音频 → 2");
+        AudioText tz = AudioText.of(p12, "c2.dolby.ac4.decoder", AudioText.orDecoderIms(null, "c2.dolby.ac4.decoder", true), "OPPO Enco X3", null, "2", true, "Amazon Music");
+        eq("IMS 交给空间音频（读不到文件）：声道行", tz.lines.get(2), "声道：2 → 7.1.4 → 空间音频 → 2");
+        eq("IMS 原样双声道：声道行不变", AudioText.of(pi, "c2.dolby.ac4.decoder", sq, "OPPO Enco X3", null, "1", true, "QQ音乐").lines.get(2), "声道：2（立体声）");
         AudioText.Source e = new AudioText.Source();
         e.kind = "FLAC"; e.channels = 6; e.rate = 48000;
         AudioDump.Playing p2 = one(thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(20632, 10390, "00000001", "00000003", 48000, 1, "-26")));

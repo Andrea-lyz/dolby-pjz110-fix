@@ -10,6 +10,8 @@ P=$(preinit_dir) || { echo 'NO_PREINIT'; exit 0; }
 # 不放在 post-fs-data.sh：那时 init 在等脚本，setprop 可能卡住开机。
 if is_active && [ "$(conf AC4_MC)" != 0 ] && [ "$(conf FIX_SPAT)" != 0 ]; then
     setprop debug.mio.dolby.ac4mc 12 && echo 'AC4_MC 12'
+    # 没有对象的 AC4（IMS）也交 12 声道给空间音频（解码器补丁每首第一帧看一次）
+    if [ "$(conf AC4_IMS)" != 0 ]; then setprop debug.mio.dolby.ac4ims 1 && echo 'AC4_IMS 1'; fi
 fi
 n=0
 while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 120 ]; do n=$((n+1)); sleep 2; done

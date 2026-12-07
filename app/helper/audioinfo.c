@@ -207,8 +207,9 @@ static unsigned long long thread_run(int pid, int t) {
     return v;
 }
 
-// 解码器第一帧的判断（AC4 钩子在 12 声道模式下打的 "AC4 first frame: N ch"，N=2 即没有对象，如 IMS），按线程记住：
-// 系统日志只留几分钟，模块的日志文件又是成块写的（最新几行可能好几分钟都不落盘），两边都看，记在这里。
+// 解码器第一帧的判断（AC4 钩子在 12 声道模式下打的 "AC4 first frame: N ch, objects 0|1"；1.3.1 的旧格式没有 objects，
+// N=2 即没有对象），按线程记住，ch 存 1（没有对象，如 IMS）或 2（有对象）。没有对象时也可能交 12 声道（AC4_IMS=1），
+// 所以看 objects 不看声道数。系统日志只留几分钟，模块的日志文件又是成块写的（最新几行可能好几分钟都不落盘），两边都看，记在这里。
 static struct { int pid, tid, ch; } first[16];
 
 // 一份日志里同一个线程取最后一行（最新）；记进 first[] 时已经知道的不改
@@ -217,10 +218,13 @@ static void learn_first(const char *text, int pid, const int *tid, int n) {
     for (int k = 0; k < n; k++) got[k] = 0;
     for (const char *p = text; p && *p; ) {
         const char *e = strchr(p, '\n'), *m = strstr(p, "AC4 first frame: ");
-        int lp = 0, t = 0, ch = 0, k = n;
-        if (m && (!e || m < e) && sscanf(p, "%*s %*s %d %d", &lp, &t) == 2 && lp == pid && sscanf(m + 17, "%d", &ch) == 1 && ch > 0)
+        int lp = 0, t = 0, ch = 0, obj = -1, k = n;
+        if (m && (!e || m < e) && sscanf(p, "%*s %*s %d %d", &lp, &t) == 2 && lp == pid && sscanf(m + 17, "%d", &ch) == 1 && ch > 0) {
+            const char *o = strstr(m, ", objects ");
+            if (o && (!e || o < e) && sscanf(o + 10, "%d", &obj) != 1) obj = -1;
             for (k = 0; k < n && tid[k] != t; k++) {}   // 只记现在还在的 AC4 线程，旧的不占位置
-        if (k < n) got[k] = ch;
+        }
+        if (k < n) got[k] = (obj >= 0 ? obj == 0 : ch == 2) ? 1 : 2;
         p = e ? e + 1 : NULL;
     }
     for (int k = 0; k < n; k++) {
@@ -302,7 +306,7 @@ static void ac4(int s) {
     if (unknown) learn_from_logs(pid, tid, n);
     if (nbusy) {
         for (int i = 0; i < n; i++)
-            for (int j = 0; busy[i] && j < 16; j++) if (first[j].tid == tid[i] && first[j].ch == 2) { noobj++; break; }
+            for (int j = 0; busy[i] && j < 16; j++) if (first[j].tid == tid[i] && first[j].ch == 1) { noobj++; break; }
     }
     char out[48];
     snprintf(out, sizeof out, "ac4 %d %d %d\n", nbusy, n > 0, noobj);

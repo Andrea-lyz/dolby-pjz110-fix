@@ -4,7 +4,8 @@
  *   - 12 声道（debug.mio.dolby.ac4mc=12[f]）：以对象模式打开解码核心（max=0x2fff,
  *     endp=0x2f00, params[2]=0），在每帧解码后读取 OAMD 元数据并按 Dolby 房间盒
  *     恒功率模型（Q14 纯整数 + 样本级线性渐变 + 软限幅）混合到 7.1.4（0x2d63f）；
- *     第一帧就看出没有对象（如 IMS，OAMD 只有 L/R 床）时，这首只交前左右 2 声道。
+ *     第一帧就看出没有对象（如 IMS，OAMD 只有 L/R 床）时，这首只交前左右 2 声道；
+ *     debug.mio.dolby.ac4ims=1 时仍交 12 声道（L/R 在前左右），交给系统空间音频渲染。
  *
  * 编译约束：-Os -mgeneral-regs-only -ffreestanding，全部放入 0x2e25c0..0x2e4000
  * 之间共 6720 字节的代码段末尾空白，零重定位、零 .data/.bss。
@@ -154,6 +155,13 @@ static int spat_headphone(void)
     if (sys_prop_get("debug.mio.dolby.spat", v) != 1)
         return 0;
     return v[0] == '1' || v[0] == '2';
+}
+
+/* 没有对象的 AC4（IMS）也交给空间音频：debug.mio.dolby.ac4ims=1（config.conf 的 AC4_IMS） */
+static int ims_spatial(void)
+{
+    char v[92];
+    return sys_prop_get("debug.mio.dolby.ac4ims", v) == 1 && v[0] == '1';
 }
 
 LOCAL int32_t ac4_out_channels(void)
@@ -683,15 +691,11 @@ static void render_714_frame(struct render_ctx *ctx, uint32_t ns,
     int ok = parse_oamd_frame(ctx, oamd, oamd_sz, ns, &ramp, &mode_changed);
     /* 第一帧就定这首按几个声道交出去：播放器（如 QQ音乐）只按第一帧建音轨，中途改声道会炸音 */
     if (!ctx->out_ch) {
-        ctx->out_ch = ok && !only_front_lr(ctx) ? 12 : 2;
-        /* 记下第一帧的 OAMD 原文（前 32 字节），便于判断这首是什么 AC4（IMS 只有 L/R 床） */
-        uint32_t w[8];
-        for (uint32_t i = 0; i < 32; i++) {
-            uint32_t b = oamd && i < oamd_sz ? oamd[i] : 0;
-            w[i >> 2] = (i & 3 ? w[i >> 2] : 0) << 8 | b;
-        }
-        log_print(4, TAG, "AC4 first frame: %u ch, OAMD %u B %08x%08x%08x%08x%08x%08x%08x%08x",
-                  ctx->out_ch, oamd ? oamd_sz : 0, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+        /* 没有对象（如 IMS）默认只交前左右 2 声道；AC4_IMS=1 时仍交 12 声道，L/R 放在前左右给空间音频渲染（同 1.3.0） */
+        int obj = ok && !only_front_lr(ctx);
+        ctx->out_ch = obj || ims_spatial() ? 12 : 2;
+        /* 后台小程序读这一行给通知标 AC4 IMS：看 objects，不看声道数 */
+        log_print(4, TAG, "AC4 first frame: %u ch, objects %d", ctx->out_ch, obj);
     }
     if (!ok) {
         /* 非对象或无 OAMD 流（如双声道 AC4）：前 2 路直通，其余置零 */

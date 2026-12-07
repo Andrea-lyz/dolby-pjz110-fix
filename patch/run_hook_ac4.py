@@ -73,7 +73,7 @@ check('原来的崩溃修复还在', branch_to(LIB, 0x2cf3cc) == (0x25, 0x2d1470
 def make(props, calls):
     def prop(c):
         name = c.cstr(c.x[0])
-        assert name in ('debug.mio.dolby.ac4mc', 'debug.mio.dolby.spat'), name
+        assert name in ('debug.mio.dolby.ac4mc', 'debug.mio.dolby.spat', 'debug.mio.dolby.ac4ims'), name
         assert c.sp <= c.x[1] and c.x[1] + 92 <= c.sp + 0x200, '属性缓冲不在栈上'
         v = props.get(name)
         calls.append(('prop', name))
@@ -530,9 +530,9 @@ def build_oamd_payload(oc, dyn_only=True, b_lfe=True, flg4=1, multi_bed=False,
         w.put(b_, 8)
     return w.finish_bytes()
 
-def make_dec_env(oamd_bytes=b'', ns=4, pcm_rows=None, dec_ret=0, oamd_sz_override=None):
+def make_dec_env(oamd_bytes=b'', ns=4, pcm_rows=None, dec_ret=0, oamd_sz_override=None, props=None):
     calls = []
-    c = make({}, calls)
+    c = make(props or {}, calls)
     CTX_BASE = 0x100000
     FRAMER = CTX_BASE + CTX_SZ
     W = 0x80000
@@ -702,32 +702,38 @@ check('out_body：部分跳过+短淡入', ok and c.x[0] == 0 and c.rd(CL + 0xc,
 ok, c, calls, CL, EX, PCM = run_out(ns=260, skip=0, fade=1)
 check('out_body：长淡入(flen=256)', ok and c.x[0] == 0 and c.rd(PCM, 2) == 0 and c.rd(PCM + 128 * 24, 2) == 500 and c.rd(PCM + 259 * 24, 2) == 1000)
 
-# 9. 没有对象的流（双声道 / IMS）：第一帧解完就定这首交 2 还是 12 声道，之后不变，不重开
+# 9. 没有对象的流（双声道 / IMS）：第一帧解完就定这首交 2 还是 12 声道，之后不变，不重开；
+#    AC4_IMS=1（debug.mio.dolby.ac4ims=1）时没有对象也交 12 声道，L/R 放在前左右给空间音频
 OUT_CH = CTX_SZ - 8
 IMS_OAMD = bytes.fromhex('0002000c0211004426000ff108602000')   # QQ音乐 的 IMS：核心每帧给的 OAMD 只有 L/R 两个床（tests/ac4core 导出）
-FIRST_LOG = 'AC4 first frame: %u ch, OAMD %u B %08x%08x%08x%08x%08x%08x%08x%08x'
-
-
-def first_words(ob):
-    ob = (ob + bytes(32))[:32]
-    return [int.from_bytes(ob[i:i + 4], 'big') for i in range(0, 32, 4)]
+FIRST_LOG = 'AC4 first frame: %u ch, objects %d'
 OBJ = wrap_oamd([(8, pl_dyn1)])
-for label, seq, want in (('IMS（只有 L/R 床）', [IMS_OAMD, OBJ], 2), ('没有 OAMD', [b'', OBJ], 2),
-                         ('有对象', [OBJ, IMS_OAMD, b''], 12), ('OAMD 载荷长度 0', [bytes.fromhex('00010000'), OBJ], 2), ('解不出（ISF）', [wrap_oamd([(2, build_oamd_payload(2, dyn_only=False, flg4=2))]), OBJ], 2)):
-    c, calls, W, H, DYN, IOB, NSO, CTX_BASE = make_dec_env(oamd_bytes=seq[0], ns=2, pcm_rows=[{0: 1234, 1: -567}, {0: 42, 1: 99}])
+ISF = wrap_oamd([(2, build_oamd_payload(2, dyn_only=False, flg4=2))])
+for ims, label, seq, obj in (
+        (None, 'IMS（只有 L/R 床）', [IMS_OAMD, OBJ], 0), (None, '没有 OAMD', [b'', OBJ], 0),
+        (None, '有对象', [OBJ, IMS_OAMD, b''], 1), (None, 'OAMD 载荷长度 0', [bytes.fromhex('00010000'), OBJ], 0),
+        (None, '解不出（ISF）', [ISF, OBJ], 0),
+        ('1', 'AC4_IMS=1：IMS', [IMS_OAMD, OBJ], 0), ('1', 'AC4_IMS=1：没有 OAMD', [b'', OBJ], 0),
+        ('1', 'AC4_IMS=1：有对象', [OBJ, b''], 1), ('0', 'AC4_IMS=0：IMS', [IMS_OAMD, OBJ], 0),
+        ('10', 'AC4_IMS 不是一位数：IMS', [IMS_OAMD, OBJ], 0)):
+    want = 12 if obj or ims == '1' else 2
+    props = {} if ims is None else {'debug.mio.dolby.ac4ims': ims}
+    c, calls, W, H, DYN, IOB, NSO, CTX_BASE = make_dec_env(oamd_bytes=seq[0], ns=2, pcm_rows=[{0: 1234, 1: -567}, {0: 42, 1: 99}], props=props)
     LOGARGS.clear()
     run_dec(c, H, DYN, IOB, NSO, W)
-    args = list(LOGARGS)
+    args = [a[:2] for a in LOGARGS]
     first = c.rd(CTX_BASE + OUT_CH, 4)
     o = [c.rd(CTX_BASE + CTX_OUT + 2 * k, 2) for k in range(12)]
+    asked = [x[1] for x in calls if x[0] == 'prop']
     for ob in seq[1:]:
         set_oamd(c, ob)
         run_dec(c, H, DYN, IOB, NSO, W)
     logs = [x[3] for x in calls if x[0] == 'log']
-    good = first == want and c.rd(CTX_BASE + OUT_CH, 4) == want and logs == [FIRST_LOG] and args == [[want, len(seq[0])] + first_words(seq[0])]
-    if want == 2:
-        good = good and o == [1234, -567 & 0xffff] + [0] * 10
-    check('第一帧定声道：%s -> %d 声道，之后不变，记下 OAMD 原文' % (label, want), good, (first, c.rd(CTX_BASE + OUT_CH, 4), logs, args, o))
+    good = first == want and c.rd(CTX_BASE + OUT_CH, 4) == want and logs == [FIRST_LOG] and args == [[want, obj]]
+    good = good and asked == ([] if obj else ['debug.mio.dolby.ac4ims'])   # 有对象就不用看开关
+    if not obj:
+        good = good and o == [1234, -567 & 0xffff] + [0] * 10              # 2 声道和交给空间音频的 12 声道：前左右都原样
+    check('第一帧定声道：%s -> %d 声道，之后不变' % (label, want), good, (first, c.rd(CTX_BASE + OUT_CH, 4), logs, args, asked, o))
 
 
 def run_out2(out_ch, ns=3, skip=0, fade=0, ext_ok=True):
