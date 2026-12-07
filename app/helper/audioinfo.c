@@ -293,8 +293,14 @@ static void ac4(int s) {
         for (int i = 0; i < n; i++) live |= first[j].pid == pid && first[j].tid == tid[i];
         if (!live) first[j].pid = first[j].tid = first[j].ch = 0;
     }
+    int unknown = 0;                                  // 在解码的线程里还有没记住判断的，才去翻日志
+    for (int i = 0; i < n; i++) {
+        int known = 0;
+        for (int j = 0; busy[i] && j < 16; j++) known |= first[j].tid == tid[i];
+        unknown |= busy[i] && !known;
+    }
+    if (unknown) learn_from_logs(pid, tid, n);
     if (nbusy) {
-        learn_from_logs(pid, tid, n);
         for (int i = 0; i < n; i++)
             for (int j = 0; busy[i] && j < 16; j++) if (first[j].tid == tid[i] && first[j].ch == 2) { noobj++; break; }
     }

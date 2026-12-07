@@ -128,6 +128,26 @@ public class AudioInfoTest {
         eq("AC4 判断：没在解码", AudioDump.ac4NoObjects("ac4 0 1 0\n"), false);
         eq("AC4 判断：旧的三项回答", AudioDump.ac4NoObjects("ac4 1 1\n"), false);
         eq("AC4 判断：乱码", AudioDump.ac4NoObjects("ac4 x 1 1\n"), false);
+        // 2c''. 头部追踪页：AC4 在不在解码缓存着问（小程序最多看 1.2 秒、一次只答一个）
+        {
+            int[] asked = {0};
+            String[] reply = {"ac4 0 1 0\n"};
+            Ac4Probe probe = new Ac4Probe(6000);
+            java.util.List<String> amzAc4 = java.util.Arrays.asList("c2.dolby.ac4.decoder");
+            java.util.List<String> flac = java.util.Arrays.asList("c2.android.flac.decoder");
+            Ac4Probe.Asker ask = () -> { asked[0]++; return reply[0]; };
+            eq("缓存：没有 AC4 不问", probe.filter(flac, "k1", 0, ask), flac);
+            eq("缓存：没有 AC4 不问（次数）", asked[0], 0);
+            eq("缓存：备着的 AC4 去掉（普通歌曲显示 PCM）", probe.filter(amzAc4, "k1", 0, ask), java.util.Collections.emptyList());
+            reply[0] = "ac4 1 1 1\n";
+            eq("缓存：同一份名单 6 秒内不重问", probe.filter(amzAc4, "k1", 5999, ask).isEmpty() && asked[0] == 1, true);
+            eq("缓存：名单变了马上重问", probe.filter(amzAc4, "k2", 6000 - 1, ask), amzAc4);
+            eq("缓存：判成没对象", probe.noObjects(), true);
+            reply[0] = "ac4 0 1 0\n";
+            eq("缓存：过了 6 秒重问", probe.filter(amzAc4, "k2", 12000, ask).isEmpty() && asked[0] == 3 && !probe.noObjects(), true);
+            Ac4Probe.Asker broken = () -> { throw new java.io.IOException("x"); };
+            eq("缓存：问不到就留着 AC4", new Ac4Probe(6000).filter(amzAc4, "k", 0, broken), amzAc4);
+        }
         // 2d. AC4 A-JOC：7 路下混还原 20 个对象（QQ音乐 的 Ed Sheeran - Perfect [mqms2]，2026-12-07 解出；Salt 那首同样结构）
         byte[] ajoc = hex("20ba01400000001fffffffe0010bfc8000000802264d2000c0");
         Ac4Dsi.Info ia = Ac4Dsi.parse(ajoc), ii = Ac4Dsi.parse(ims);

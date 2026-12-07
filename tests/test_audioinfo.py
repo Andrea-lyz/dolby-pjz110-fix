@@ -104,8 +104,9 @@ try:
     t0 = time.time(); r = ask('ac4')[0]
     ok('AC4：有 AC4 线程在跑就算在解码，看到就回答；第一帧判成没对象就报出来', r == b'ac4 1 1 1\n' and time.time() - t0 < 1.5, r)
     ok('AC4：只看杜比解码服务的 DolbyFix 日志', open(w + '/logcat.args').read().split() == ['-d', '-b', 'main', '-v', 'threadtime', '--pid=2738', '-s', 'DolbyFix:I'])
-    os.remove(w + '/logcat.out')
+    os.remove(w + '/logcat.out'); os.remove(w + '/logcat.args')
     ok('AC4：系统日志滚掉了也记得', ask('ac4')[0] == b'ac4 1 1 1\n')
+    ok('AC4：记住了就不再翻日志', not os.path.exists(w + '/logcat.args'))
     # 换一首：12171 释放，6000 是新的 AC4 解码器在跑，只有别的进程的同号线程判过没对象：不算
     running.discard(12171); shutil.rmtree(TASK + '12171'); thread(6000, 'lby.ac4.decoder'); running.add(6000)
     ok('AC4：别的进程的同号线程不算，不知道就不报没对象', ask('ac4')[0] == b'ac4 1 1 0\n')
