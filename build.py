@@ -41,7 +41,7 @@ AC4DEC_FIX = [  # 位置、原指令（bl 到外部调用表）、改成直接 b
 ]
 # AC4 输出多声道 / 7.1.4（patch/hook_ac4.c），config.conf 的 AC4_MC 控制；属性 debug.mio.dolby.ac4mc 没设时和原来完全一样。
 AC4_HOOK = os.path.join(HERE, 'patch', 'out', 'hook_ac4.bin')
-AC4_HOOK_SHA = '3f35511d112de8d56503129f8e2add123f78f51702a9d1e70643caade65c5da7'
+AC4_HOOK_SHA = '7b6cb23f054bbfd78b87045d4c54793df653f6ae82561261f8b222d428dad2e5'
 AC4_HOOK_AT = 0x2e25c0     # 代码段末尾空白处（与 hook_ac4.ld 一致），开头是 8 条跳转的入口表
 AC4_QUERY_MEM = 0x2dc6c0   # dlb_ac4dec_v2_query_mem 的外部调用表
 AC4_MC = [  # 位置、原指令、改成 b/bl 到入口表第几条
@@ -72,7 +72,7 @@ AC4_CLIENT_FIX = [  # 位置、原指令、新指令
 PATCHED = {  # 打完补丁后应有的校验值，见 patch/patch_libs.py
     patch_libs.AIDL: '4ea073f978f64c61e6cc0fad5ae16111c1eb905812cd291599a5c4a177dca5e9',    # 换设备时转告杜比音效核心
     patch_libs.DMSHAL: '53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04',  # 解码器问设备时，答案从 HIDL 管理服务取；空间音频在处理双声道时不加环绕
-    AC4DEC: '289eadd242a28e5c84aaa76abbabf0bc2ca5bab1a8f11b00a53835a0ed80288c',  # AC4 调自己的初始化函数；支持 5.1 及 7.1.4（12 声道对象渲染）
+    AC4DEC: '6f5e315976f9c8ce2a5fe062aada75c9d12fd1eef4546d57b656016e6fdcf70e',  # AC4 调自己的初始化函数；支持 5.1 及 7.1.4（12 声道对象渲染）；没有对象的流（如 IMS）第一帧起就只交 2 声道；第一帧把 OAMD 原文记进日志
 }
 # NoMount 给新建的目录不会更新上级目录的链接数，检测软件能据此看出 /system_ext/lib64 和 /vendor/etc 被改过。
 # 所以不再新建目录：解码器的库直接放进 /system_ext/lib64（PJZ110 上没有同名文件），
@@ -195,7 +195,7 @@ def patched(name, lib):
         hook = open(HOOK_DMS, 'rb').read()
         assert sha(hook) == patch_libs.HOOK_DMS_SHA, '补丁代码和审过的版本不同'
         new = patch_libs.patch_dmshal(lib, hook)[0]
-    assert sha(new) == PATCHED[name] and len(new) == len(lib), name
+    assert sha(new) == PATCHED[name] and len(new) == len(lib), (name, sha(new))
     return new
 
 def main():

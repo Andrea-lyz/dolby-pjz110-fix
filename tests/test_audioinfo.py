@@ -13,6 +13,13 @@ case "$3" in
   bluetooth_manager) printf 'private 11:22\\n a\\000b\\n  x mCodecConfig: {codecName:LDAC}\\n' ;;
   media.audio_policy) printf 'Other\\n Spatializer:\\n  mLevel: MULTICHANNEL\\n  Desired: WORLD_RELATIVE, Actual RELATIVE_WORLD\\n  CommandLog:\\n  secret\\n  SpatializerPoseController:\\n    autoRecenterWindowDuration: 6000.0000 ms\\n    autoRecenterRotationalThreshold: 0.183260 radians\\n   ReCenterHistory:\\n    12-06 13:29:13.117 recenter Head from calculate: head movement\\n    12-06 13:30:12.780 recenter Head from calculate: head movement\\n   SensorPoseProvider:\\n' ;;
   sensorservice) printf '0x01000002) Test Buds  | BT | type: android.sensor.head_tracker(37) | perm: n/a\\nTest Buds: last 2 events\\n\t 1 (ts=10.1, wall=12:00:00) 0.10, 0.20, 0.30, 0.00, 0.00, 0.00,\\n\t 2 (ts=10.2, wall=12:00:01) -0.15, -0.69, -2.95, 0.11, 0.12, 0.19,\\nOther\\n' ;;
+  media.player) printf ' Client
+  AttributionSource(AttributionSourceState{pid: 25329, uid: 10678, deviceId: 0, packageName: com.salt.music, attributionTag: (null), token: binder:0xb4}), connId(2), status(0), looping(false)
+  url(https://secret.example/song.m4a)
+ Client
+  AttributionSource(AttributionSourceState{pid: 777, uid: 1, packageName: x}), connId(3)
+ No media recorder client
+' ;;
   slow) sleep 30 ;;
 esac
 """)
@@ -24,8 +31,33 @@ exe = w + '/audioinfo'
 q = lambda k, v: '-D%s="%s"' % (k, v)
 def build(out, data):
     subprocess.check_call(['gcc', '-O1', '-g', '-fsanitize=address,undefined', '-Wall', '-Wextra', '-Wno-unused-result', '-D_GNU_SOURCE', '-include', 'stddef.h', '-include', 'strings.h', q('SOCKET_NAME', name), q('APP_DATA', data),
-                           q('DUMPSYS', fake), q('APP_PROCESS', app), q('MUSIC', music), src, '-o', out])
+                           q('DUMPSYS', fake), q('APP_PROCESS', app), q('MUSIC', music), q('PROC', w + '/proc'), q('LOGCAT', w + '/logcat'), q('LOGS_DIR', w + '/logs'), src, '-o', out])
+# 假的 logcat：记下参数，吐出 logcat.out；假的模块日志：旧的线程、别的进程的同号线程、同一线程更早的记录
+open(w + '/logcat', 'w').write('#!/bin/bash\necho "$*" > %s/logcat.args\ncat %s/logcat.out 2>/dev/null\n' % (w, w))
+os.chmod(w + '/logcat', 0o755)
+FF = lambda pid, t, ch: '12-07 01:46:34.552  %d %d I DolbyFix: AC4 first frame: %d ch, OAMD 16 B 0002000c0211004426000ff108602000\n' % (pid, t, ch)
+os.makedirs(w + '/logs')
+open(w + '/logs/codec.log.1', 'w').write(''.join(FF(2738, t, 2) for t in range(100, 130)))
+open(w + '/logs/codec.log', 'w').write(FF(2738, 12171, 2) + FF(2738, 12171, 12) + FF(999, 6000, 2))
 build(exe, w + '/app')
+# 假的杜比解码服务（进程 2738）：12171 是在解码的 AC4（一阵一阵地跑），5000 是 Amazon 备着的 AC4（不动），7000 是别的解码器（一直在跑）
+TASK = w + '/proc/2738/task/'
+def thread(t, comm, ns=1000):
+    os.makedirs(TASK + str(t), exist_ok=True)
+    open(TASK + '%d/comm' % t, 'w').write(comm + '\n')
+    schedstat(t, ns)
+def schedstat(t, ns):
+    open(TASK + '%d/schedstat.tmp' % t, 'w').write('%d 5000 7\n' % ns); os.replace(TASK + '%d/schedstat.tmp' % t, TASK + '%d/schedstat' % t)
+for t, comm in ((2738, 'dolbycodecservi'), (12171, 'lby.ac4.decoder'), (5000, 'c2.dolby.ac4.de'), (7000, 'c2.android.flac')): thread(t, comm)
+running = {12171, 7000}
+def spin():
+    ns = 1000
+    while running is not None:
+        ns += 1
+        for t in list(running): schedstat(t, ns)
+        time.sleep(0.4)    # 真机上 Amazon 约 0.4 秒解一阵
+import threading
+threading.Thread(target=spin, daemon=True).start()
 open(music + 'a.flac', 'wb').write(b'fLaC' + b'0' * 5000)
 open(music + 'b.m4a', 'wb').write(b'\0\0\0\x18ftyp' + b'0' * 900)
 open(music + 'c.txt', 'wb').write(b'text')
@@ -33,12 +65,12 @@ open(w + '/private/d.flac', 'wb').write(b'secret')
 os.mkfifo(music + 'e.flac')
 fs = [open(music + 'a.flac', 'rb', buffering=0), open(music + 'b.m4a', 'rb', buffering=0), open(music + 'c.txt', 'rb'), open(w + '/private/d.flac', 'rb'), os.fdopen(os.open(music + 'e.flac', os.O_RDONLY | os.O_NONBLOCK), 'rb')]
 fs[0].read(1234)
-env = dict(os.environ, media='0', mediaextractor='0', ASAN_OPTIONS='detect_leaks=0')
+env = dict(os.environ, media='0', mediaextractor='0', ASAN_OPTIONS='detect_leaks=0', **{'mio-dolby-codec': '2738'})
 good = bad = 0
-def ok(what, cond):
+def ok(what, cond, detail=None):
     global good, bad
     if cond: good += 1; print('通过 ', what)
-    else: bad += 1; print('失败 ', what)
+    else: bad += 1; print('失败 ', what, '' if detail is None else detail)
 def start(x):
     p = subprocess.Popen([x, '/m/quiet.dex'], env=env)
     for _ in range(50):
@@ -66,6 +98,27 @@ try:
     d, _ = ask('flinger'); ok('整份转储能传完', d.startswith(b'AF\n') and len(d) == 300003)
     ok('解码器：不带历史', ask('codecs')[0] == b'    Pid: 1\n        Name: c2.dolby.ac4.decoder\n  ')
     d = ask('extractor')[0].decode(); ok('拆文件：去掉文件名，保留进程号', 'Song' not in d and ', pid 3588: active' in d and 'audio/eac3' in d and d.startswith('mediaserver 0\n'))
+    ok('系统播放器：只给客户端进程号，不带网址和包名', ask('player')[0] == b'25329\n777\n')
+    # 系统日志里 12171 判成没对象（新），模块日志文件里同号线程最后一行是 12 声道（线程号复用的旧记录）：认系统日志的
+    open(w + '/logcat.out', 'w').write('noise\n' + FF(2738, 12171, 2) + FF(2738, 5000, 12)[:40] + '\n')
+    t0 = time.time(); r = ask('ac4')[0]
+    ok('AC4：有 AC4 线程在跑就算在解码，看到就回答；第一帧判成没对象就报出来', r == b'ac4 1 1 1\n' and time.time() - t0 < 1.5, r)
+    ok('AC4：只看杜比解码服务的 DolbyFix 日志', open(w + '/logcat.args').read().split() == ['-d', '-b', 'main', '-v', 'threadtime', '--pid=2738', '-s', 'DolbyFix:I'])
+    os.remove(w + '/logcat.out')
+    ok('AC4：系统日志滚掉了也记得', ask('ac4')[0] == b'ac4 1 1 1\n')
+    # 换一首：12171 释放，6000 是新的 AC4 解码器在跑，只有别的进程的同号线程判过没对象：不算
+    running.discard(12171); shutil.rmtree(TASK + '12171'); thread(6000, 'lby.ac4.decoder'); running.add(6000)
+    ok('AC4：别的进程的同号线程不算，不知道就不报没对象', ask('ac4')[0] == b'ac4 1 1 0\n')
+    open(w + '/logcat.out', 'w').write(FF(2738, 6000, 12))
+    ok('AC4：有对象（12 声道）不报', ask('ac4')[0] == b'ac4 1 1 0\n')
+    # 旧线程号又被用上（12171 重新出现，新的一首）：之前记的已经忘了，文件里的 12 声道才算
+    thread(12171, 'lby.ac4.decoder'); running.add(12171); running.discard(6000)
+    ok('AC4：线程没了就忘掉，不拿旧判断', ask('ac4')[0] == b'ac4 1 1 0\n')
+    running.discard(12171)
+    t0 = time.time(); r = ask('ac4')[0]
+    ok('AC4：AC4 线程都不动就是 0（Amazon 备着的那个），别的解码器在跑不算', r == b'ac4 0 1 0\n' and 1.0 < time.time() - t0 < 3, r)
+    for t in (12171, 5000, 6000): shutil.rmtree(TASK + str(t))
+    ok('AC4：没有 AC4 线程就说不知道', ask('ac4')[0] == b'ac4 0 0 0\n')
     ok('蓝牙：只要编码那一行，前面夹着空字符也读得到', ask('bluetooth')[0] == b'mCodecConfig: {codecName:LDAC}\n')
     sp = ask('spatial')[0].decode(); ok('空间音频：提取 Spatializer 头与自动回正信息，不带日志', 'Desired: WORLD_RELATIVE' in sp and 'secret' not in sp and 'autoRecenterWindowDuration: 6000' in sp and 'LastRecenterHead: 12-06 13:30:12.780' in sp)
     hp = ask('headpose')[0].decode(); ok('头部姿态：提取最新一条头追事件', 'name=Test Buds\n' in hp and 'pose=10.200000 -0.1500 -0.6900 -2.9500' in hp)
@@ -99,6 +152,7 @@ else:
     build(other, '/nonexistent'); p = start(other)
     try: ok('杜比 App 没装：一概不回答', ask('flinger')[0] == b'')
     finally: p.kill(); p.wait()
+running = None; time.sleep(0.5)   # 先停掉假的解码线程
 shutil.rmtree(w)
 print('小程序合计：通过 %d，失败 %d' % (good, bad))
 sys.exit(bad != 0)

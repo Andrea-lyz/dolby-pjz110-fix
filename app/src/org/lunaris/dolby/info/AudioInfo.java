@@ -141,6 +141,8 @@ public final class AudioInfo {
     private String lastKey, lastText;
     private long detailAt, btAt, btDevice, shownAt, failures, quietTries;
     private String codec, bt, appName;
+    private boolean ac4Ims;        // 正在解码的 AC4 第一帧判成没有对象（读不到文件时用来标 AC4 IMS，如 Amazon）
+    private boolean viaPlayer;     // 正在出声的应用在用系统播放器，系统播放服务开的文件才可能是它的
     private AudioText.Source source, remote;
     private AudioFiles.Entry file;
     private List<AudioFiles.Entry> files = new ArrayList<>();
@@ -248,8 +250,17 @@ public final class AudioInfo {
         long now = SystemClock.elapsedRealtime();
         if (!key.equals(lastKey) || now - detailAt > 15000) {
             List<String> names = AudioDump.codecs(InfoClient.ask("codecs").text, p.pid);
+            ac4Ims = false;
+            for (String n : names)
+                if ("AC4".equals(AudioNames.codecKind(n))) {
+                    String a = InfoClient.ask("ac4").text;
+                    names = AudioDump.dropIdleAc4(names, a);
+                    ac4Ims = AudioDump.ac4NoObjects(a);
+                    break;
+                }
             codec = names.isEmpty() ? null : names.get(names.size() - 1);   // 有好几个时，刚建的在后面
-            remote = AudioDump.extractor(InfoClient.ask("extractor").text, p.pid);
+            viaPlayer = AudioDump.usesPlayer(InfoClient.ask("player").text, p.pid);
+            remote = AudioDump.extractor(InfoClient.ask("extractor").text, p.pid, viaPlayer);
             appName = app(p.uid);
             lastKey = key;
             detailAt = now;
@@ -262,7 +273,7 @@ public final class AudioInfo {
         btDevice = p.devices;
         findFile(p);
         boolean dolby = DolbyStateStore.INSTANCE.isEnabled(ctx);
-        show(AudioText.of(p, codec, source != null ? source : remote, device(p.devices), bt, spat(), dolby, appName,
+        show(AudioText.of(p, codec, AudioText.orDecoderIms(source != null ? source : remote, codec, ac4Ims), device(p.devices), bt, spat(), dolby, appName,
                 dolby ? profileName(DolbyStateStore.INSTANCE.currentProfile(ctx)) : null));
         failures = 0;
         hideKeepAlive();
@@ -286,7 +297,7 @@ public final class AudioInfo {
     /** 看播放的应用开着哪个音频文件，读它的格式；同一个文件只读一次。 */
     private void findFile(AudioDump.Playing p) throws IOException {
         List<AudioFiles.Entry> now = AudioFiles.parse(InfoClient.ask("files " + p.pid).text);
-        AudioFiles.Entry e = AudioFiles.pick(now, files, file, p.pid);
+        AudioFiles.Entry e = AudioFiles.pick(now, files, file, p.pid, viaPlayer);
         files = now;
         if (e == null) {
             source = null;
@@ -344,6 +355,22 @@ public final class AudioInfo {
             Log.d(TAG, "extractor: " + e);
         } finally {
             x.release();
+        }
+        if ("AC4".equals(s.kind)) {
+            try {
+                Ac4Dsi.In in = (pos, buf, off, len) -> {
+                    try {
+                        return Os.pread(fd, buf, off, len, pos);
+                    } catch (android.system.ErrnoException e) {
+                        throw new IOException(e);
+                    }
+                };
+                Ac4Dsi.Info i = Ac4Dsi.parse(Ac4Dsi.find(in, size));
+                if (i.ims) s.kind = "AC4 IMS";
+                else if (i.objects > 0) { s.kind = "AC4 A-JOC"; s.objects = i.objects; }
+            } catch (Exception e) {
+                Log.d(TAG, "dac4: " + e);
+            }
         }
         if (!video) {
             MediaMetadataRetriever r = new MediaMetadataRetriever();

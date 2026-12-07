@@ -3,7 +3,8 @@
  *   - 6 / 8 声道沿用 fix10 逻辑，交给系统自带空间音频或下游；
  *   - 12 声道（debug.mio.dolby.ac4mc=12[f]）：以对象模式打开解码核心（max=0x2fff,
  *     endp=0x2f00, params[2]=0），在每帧解码后读取 OAMD 元数据并按 Dolby 房间盒
- *     恒功率模型（Q14 纯整数 + 样本级线性渐变 + 软限幅）混合到 7.1.4（0x2d63f）。
+ *     恒功率模型（Q14 纯整数 + 样本级线性渐变 + 软限幅）混合到 7.1.4（0x2d63f）；
+ *     第一帧就看出没有对象（如 IMS，OAMD 只有 L/R 床）时，这首只交前左右 2 声道。
  *
  * 编译约束：-Os -mgeneral-regs-only -ffreestanding，全部放入 0x2e25c0..0x2e4000
  * 之间共 6720 字节的代码段末尾空白，零重定位、零 .data/.bss。
@@ -41,6 +42,7 @@ extern void *memset(void *dst, int c, size_t n);
 #define CL_FADE     0x10
 #define EXT_OUTCFG  0x24
 #define EXT_STATE   0x44
+#define EXT_OUT_CH  0x38          /* 外层把这帧的声道数抄到这里，C2 拿它和上一帧比，变了才告诉播放器 */
 #define SETTLE      12
 #define TAG         "DolbyFix"
 
@@ -83,7 +85,8 @@ struct render_ctx {
     uint32_t has_prev;
     uint32_t prev_oc;
     int8_t   prev_bed[MAX_OBJ];
-    uint32_t pad[2];
+    uint32_t out_ch;          /* 0 还没定；第一帧解完定成 2（没有对象，如 IMS）或 12，之后不变 */
+    uint32_t pad;
 };
 
 static int hex(const char **p, int *out)
@@ -649,6 +652,16 @@ static int parse_oamd_frame(struct render_ctx *ctx, const uint8_t *buf, uint32_t
     return got_elem1;
 }
 
+/* 这一帧所有对象都只落在前左右（如 IMS：核心给的 OAMD 只有 L/R 两个床声道） */
+static int only_front_lr(const struct render_ctx *ctx)
+{
+    for (int o = 0; o < MAX_OBJ; o++)
+        for (int k = 2; k < MAX_SPK; k++)
+            if (ctx->cur_g[o][k])
+                return 0;
+    return 1;
+}
+
 static int16_t soft_limit(int32_t v)
 {
     const int32_t T = 29491;
@@ -667,7 +680,20 @@ static void render_714_frame(struct render_ctx *ctx, uint32_t ns,
 {
     uint32_t ramp = 0;
     int mode_changed = 0;
-    if (!parse_oamd_frame(ctx, oamd, oamd_sz, ns, &ramp, &mode_changed)) {
+    int ok = parse_oamd_frame(ctx, oamd, oamd_sz, ns, &ramp, &mode_changed);
+    /* 第一帧就定这首按几个声道交出去：播放器（如 QQ音乐）只按第一帧建音轨，中途改声道会炸音 */
+    if (!ctx->out_ch) {
+        ctx->out_ch = ok && !only_front_lr(ctx) ? 12 : 2;
+        /* 记下第一帧的 OAMD 原文（前 32 字节），便于判断这首是什么 AC4（IMS 只有 L/R 床） */
+        uint32_t w[8];
+        for (uint32_t i = 0; i < 32; i++) {
+            uint32_t b = oamd && i < oamd_sz ? oamd[i] : 0;
+            w[i >> 2] = (i & 3 ? w[i >> 2] : 0) << 8 | b;
+        }
+        log_print(4, TAG, "AC4 first frame: %u ch, OAMD %u B %08x%08x%08x%08x%08x%08x%08x%08x",
+                  ctx->out_ch, oamd ? oamd_sz : 0, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+    }
+    if (!ok) {
         /* 非对象或无 OAMD 流（如双声道 AC4）：前 2 路直通，其余置零 */
         ctx->has_prev = 0;
         memset(ctx->out_pcm, 0, ns * MAX_SPK * 2u);
@@ -756,36 +782,50 @@ LOCAL int32_t dec_body(void *h, void *dyn, void *io_buf, uint32_t *ns_out, char 
     return 0;
 }
 
-LOCAL int32_t out_body(char *client, char *exec, int16_t *out_pcm)
+LOCAL int32_t out_body(char *client, char *exec, int16_t *out_pcm, char *ext)
 {
     if (!exec || *(int32_t *)(exec + 0x90) != 12)
         return orig_processac4output(client, exec, out_pcm);
 
-    *(int32_t *)(exec + 0) = 12;
     char *wrap = *(char **)(exec + EXEC_WRAP);
     struct render_ctx *ctx = wrap ? get_ctx(wrap) : 0;
+    /* 这首没有对象：只交前左右两路，并告诉 C2 这帧是 2 声道（ext 认不出就照旧 12） */
+    int oc = 12;
+    if (ctx && ctx->out_ch == 2 && ext && !((uintptr_t)ext & 7)) {
+        oc = 2;
+        *(int32_t *)(ext + EXT_OUT_CH) = 2;
+    }
+    *(int32_t *)(exec + 0) = oc;
     int32_t ns = *(int32_t *)(exec + 0x94);
     if (ns <= 0 || !out_pcm)
         return 0;
     if (ns > MAX_SAMP)
         ns = MAX_SAMP;
+    size_t fb = (size_t)oc * 2;
     int32_t skip = *(int32_t *)(client + CL_SKIP);
     int32_t fade = *(int32_t *)(client + CL_FADE);
     if (!ctx || skip >= ns) {
-        memset(out_pcm, 0, (size_t)ns * 24);
+        memset(out_pcm, 0, (size_t)ns * fb);
         if (ctx) *(int32_t *)(client + CL_SKIP) = skip - ns;
         return 0;
     }
 
-    memcpy(out_pcm, ctx->out_pcm, (size_t)ns * 24);
+    if (oc == 12) {
+        memcpy(out_pcm, ctx->out_pcm, (size_t)ns * 24);
+    } else {
+        for (int32_t s = 0; s < ns; s++) {
+            out_pcm[s * 2] = ctx->out_pcm[s * MAX_SPK];
+            out_pcm[s * 2 + 1] = ctx->out_pcm[s * MAX_SPK + 1];
+        }
+    }
     if (fade > 0) {
         if (skip > 0)
-            memset(out_pcm, 0, (size_t)skip * 24);
+            memset(out_pcm, 0, (size_t)skip * fb);
         int32_t rem = ns - skip;
         int32_t flen = rem < 256 ? rem : 256;
         for (int32_t i = 0; i < flen; i++) {
-            int16_t *row = out_pcm + (skip + i) * 12;
-            for (int c = 0; c < 12; c++)
+            int16_t *row = out_pcm + (skip + i) * oc;
+            for (int c = 0; c < oc; c++)
                 row[c] = (int16_t)(((int32_t)row[c] * i) / flen);
         }
         *(int32_t *)(client + CL_SKIP) = 0;
@@ -851,7 +891,7 @@ __attribute__((naked)) void stub_dec(void)
 
 __attribute__((naked)) void stub_out(void)
 {
-    __asm__("b out_body");
+    __asm__("mov x3, x19\n\tb out_body");   /* ac4dec_process 把 ext 放在 x19 */
 }
 
 __attribute__((naked)) void stub_chrange(void)

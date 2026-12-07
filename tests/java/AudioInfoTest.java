@@ -35,6 +35,27 @@ public class AudioInfoTest {
         return String.format("     59    yes   %d/ %d     201      41 A  0x000 %s %s  %d  3   %d  2   %s  0   0 ", pid, uid, format, mask, rate, usage, vol);
     }
 
+    static byte[] hex(String h) {
+        byte[] b = new byte[h.length() / 2];
+        for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(2 * i, 2 * i + 2), 16);
+        return b;
+    }
+
+    static byte[] cat(byte[]... parts) {
+        int n = 0;
+        for (byte[] p : parts) n += p.length;
+        byte[] r = new byte[n];
+        int o = 0;
+        for (byte[] p : parts) { System.arraycopy(p, 0, r, o, p.length); o += p.length; }
+        return r;
+    }
+
+    static byte[] box(String type, byte[] body) {
+        int n = 8 + body.length;
+        byte[] h = {(byte) (n >> 24), (byte) (n >> 16), (byte) (n >> 8), (byte) n, (byte) type.charAt(0), (byte) type.charAt(1), (byte) type.charAt(2), (byte) type.charAt(3)};
+        return cat(h, body);
+    }
+
     static AudioDump.Playing one(String dump) { return AudioDump.main(AudioDump.parse(dump)); }
 
     public static void main(String[] a) throws Exception {
@@ -66,6 +87,65 @@ public class AudioInfoTest {
         eq("AC4 码率", t.lines.get(3), "码率：256 kbps");
         eq("AC4 位深", t.lines.get(4), "位深：播放 16bit → 输出 24bit");
         eq("杜比开", t.lines.get(6), "处理：杜比开");
+        // 2b. AC4 解成 12 声道走空间音频：文件头写的 2 不显示（截图 2026-12-06：曾显示“2 → 12（7.1.4）”）
+        AudioDump.Playing p12 = one(thread("AudioOut_B5", 7, "SPATIALIZER", "192000", "0x6", "0x00000003", "0x80", false, track(20632, 10390, "00000001", "0002D63F", 48000, 1, "-1.5")));
+        eq("AC4 12 声道：声道行", AudioText.of(p12, "c2.dolby.ac4.decoder", s, "蓝牙耳机", null, "2", true, "播放器").lines.get(2), "声道：12（7.1.4） → 空间音频 → 2");
+        // 2c. AC4 IMS：dac4 里有预虚拟化的节目版本（QQ音乐 下载的 Cruel Summer，2026-12-06 解出）
+        byte[] ims = hex("20ba02400000001fffffffe0020ff880000042000002501000000308c0010ff88000004200000250100000030080");
+        byte[] plain = hex("20ba01400000001fffffffe0010ff88000004200000250100000030080");   // 同一个去掉 IMS 版本，只剩普通立体声
+        eq("dac4：IMS", Ac4Dsi.ims(ims), true);
+        eq("dac4：普通立体声不是 IMS", Ac4Dsi.ims(plain), false);
+        eq("dac4：截断不是 IMS", Ac4Dsi.ims(Arrays.copyOf(ims, 14)), false);
+        eq("dac4：空", Ac4Dsi.ims(null), false);
+        byte[] mp4 = box("ftyp", new byte[8]);
+        byte[] moov = box("moov", box("trak", cat(new byte[]{'a', 'c', '-', '4'}, new byte[28], box("dac4", ims))));
+        byte[] file = cat(mp4, box("free", new byte[5]), moov);
+        Ac4Dsi.In in = (pos, buf, off, len) -> {
+            int n = (int) Math.min(len, file.length - pos);
+            if (n <= 0) return -1;
+            System.arraycopy(file, (int) pos, buf, off, n);
+            return n;
+        };
+        eq("dac4：从 MP4 里找到", Arrays.equals(Ac4Dsi.find(in, file.length), ims), true);
+        eq("dac4：没有 moov", Ac4Dsi.find(in, mp4.length), null);
+        AudioText.Source si = new AudioText.Source();
+        si.kind = "AC4 IMS"; si.channels = 2; si.rate = 48000;
+        AudioDump.Playing pi = one(thread("AudioOut_10D", 7, "SPATIALIZER", "192000", "0x6", "0x00000003", "0x80", false, track(19307, 10619, "00000001", "00000003", 48000, 1, "-1.5")));
+        AudioText ti = AudioText.of(pi, "c2.dolby.ac4.decoder", si, "OPPO Enco X3", "LHDC V5 24bit/192kHz", "1", true, "QQ音乐");
+        eq("IMS 标题", ti.title, "AC4 IMS · 2 声道 · 48kHz");
+        eq("IMS 解码器", ti.lines.get(1), "解码器：AC4 IMS（杜比解码器）");
+        eq("IMS 声道行", ti.lines.get(2), "声道：2（立体声）");
+        // 2c'. Amazon：没有文件可读，杜比 AC4 解码器第一帧判成没有对象 -> 也标 AC4 IMS；Amazon 自己重采样到 192kHz
+        AudioDump.Playing pa = one(thread("AudioOut_10D", 7, "SPATIALIZER", "192000", "0x6", "0x00000003", "0x80", false, track(377, 10390, "00000005", "00000003", 192000, 1, "-1.5")));
+        AudioText tam = AudioText.of(pa, "c2.dolby.ac4.decoder", AudioText.orDecoderIms(null, "c2.dolby.ac4.decoder", true), "OPPO Enco X3", null, "1", true, "Amazon Music");
+        eq("Amazon IMS 标题", tam.title, "AC4 IMS · 2 声道 · 192kHz");
+        eq("Amazon IMS 解码器", tam.lines.get(1), "解码器：AC4 IMS（杜比解码器）");
+        eq("读到了文件就以文件为准", AudioText.orDecoderIms(si, "c2.dolby.ac4.decoder", true), si);
+        eq("解码器没判成没对象：不标", AudioText.orDecoderIms(null, "c2.dolby.ac4.decoder", false), null);
+        eq("不是 AC4 解码器：不标", AudioText.orDecoderIms(null, "c2.android.flac.decoder", true), null);
+        eq("AC4 判断：在解码的都没对象", AudioDump.ac4NoObjects("ac4 1 1 1\n"), true);
+        eq("AC4 判断：有一个有对象或不知道", AudioDump.ac4NoObjects("ac4 2 1 1\n"), false);
+        eq("AC4 判断：没在解码", AudioDump.ac4NoObjects("ac4 0 1 0\n"), false);
+        eq("AC4 判断：旧的三项回答", AudioDump.ac4NoObjects("ac4 1 1\n"), false);
+        eq("AC4 判断：乱码", AudioDump.ac4NoObjects("ac4 x 1 1\n"), false);
+        // 2d. AC4 A-JOC：7 路下混还原 20 个对象（QQ音乐 的 Ed Sheeran - Perfect [mqms2]，2026-12-07 解出；Salt 那首同样结构）
+        byte[] ajoc = hex("20ba01400000001fffffffe0010bfc8000000802264d2000c0");
+        Ac4Dsi.Info ia = Ac4Dsi.parse(ajoc), ii = Ac4Dsi.parse(ims);
+        eq("dac4：A-JOC 对象数", ia.objects, 20);
+        eq("dac4：A-JOC 不是 IMS", ia.ims, false);
+        eq("dac4：IMS 没有对象", ii.objects, 0);
+        eq("dac4：截断的 A-JOC 不报对象", Ac4Dsi.parse(Arrays.copyOf(ajoc, 13)).objects, 0);
+        AudioText.Source sa = new AudioText.Source();
+        sa.kind = "AC4 A-JOC"; sa.objects = 20; sa.channels = 21; sa.rate = 48000;
+        AudioText ta = AudioText.of(p12, "c2.dolby.ac4.decoder", sa, "OPPO Enco X3", "LHDC V5 24bit/192kHz", "2", true, "Salt");
+        eq("A-JOC 标题", ta.title, "AC4 A-JOC · 12 声道 · 48kHz");
+        eq("A-JOC 解码器", ta.lines.get(1), "解码器：AC4 A-JOC（杜比解码器）");
+        eq("A-JOC 声道行", ta.lines.get(2), "声道：20 对象 → 7.1.4 → 空间音频 → 2");
+        eq("A-JOC 声道行一行放得下", width(ta.lines.get(2)) <= 18.0, true);
+        AudioText.Source e = new AudioText.Source();
+        e.kind = "FLAC"; e.channels = 6; e.rate = 48000;
+        AudioDump.Playing p2 = one(thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(20632, 10390, "00000001", "00000003", 48000, 1, "-26")));
+        eq("别的格式文件声道仍显示", AudioText.of(p2, null, e, "手机扬声器", null, "0", true, "播放器").lines.get(2), "声道：6 → 2（立体声）");
         eq("杜比开带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", true, "播放器", "音乐").lines.get(6), "处理：杜比开（音乐）");
         eq("杜比关不带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", false, "播放器", "音乐").lines.get(6), "处理：杜比关");
         // 3. 播放器自己解 FLAC，没有系统解码器
@@ -113,6 +193,24 @@ public class AudioInfoTest {
         eq("在读的那个", AudioFiles.pick(n2, n1, null, 100).inode, 5L);
         eq("切歌后只有一个", AudioFiles.pick(AudioFiles.parse("100 21 6 2000 5\n"), n2, n2.get(0), 100).inode, 6L);
         eq("空", AudioFiles.pick(new ArrayList<>(), n1, null, 100), null);
+        // 10b. Salt 用系统播放器放 AC4 后暂停，去 B 站（自带 ijk 播放器）看视频：系统播放服务还开着 Salt 那首（真机 2026-12-07）
+        String players = "25329\n";                                    // 辅助程序 player 的回答：只有 Salt
+        eq("系统播放器：Salt 在用", AudioDump.usesPlayer(players, 25329), true);
+        eq("系统播放器：B 站没用", AudioDump.usesPlayer(players, 6326), false);
+        eq("系统播放器：旧的辅助程序不认这条命令", AudioDump.usesPlayer("", 25329), false);
+        java.util.List<String> amz = java.util.Arrays.asList("c2.android.flac.decoder", "c2.dolby.ac4.decoder");
+        eq("AC4 只是备着：去掉", AudioDump.dropIdleAc4(amz, "ac4 0 1\n"), java.util.Arrays.asList("c2.android.flac.decoder"));
+        eq("AC4 只是备着（四项回答）：去掉", AudioDump.dropIdleAc4(amz, "ac4 0 1 0\n"), java.util.Arrays.asList("c2.android.flac.decoder"));
+        eq("AC4 在解码：留着", AudioDump.dropIdleAc4(amz, "ac4 1 1\n"), amz);
+        eq("没有日志：拿不准就留着", AudioDump.dropIdleAc4(amz, "ac4 0 0\n"), amz);
+        eq("旧的辅助程序不认这条命令：留着", AudioDump.dropIdleAc4(amz, ""), amz);
+        eq("系统播放器：不是数字的行不算", AudioDump.usesPlayer("pid 6326\n", 6326), false);
+        List<AudioFiles.Entry> svc = AudioFiles.parse("3564 81 7 8839527 5000\n");   // mediaserver 开着 Salt 那首
+        eq("B 站：不拿系统播放服务开的文件", AudioFiles.pick(svc, svc, null, 6326, false), null);
+        eq("Salt：自己没开文件，用系统播放服务开的", AudioFiles.pick(svc, svc, null, 25329, true).inode, 7L);
+        String exAc4 = "mediaserver 3564\nRecent extractors, most recent first:\n  12-07 01:07:31: MPEG4Extractor for mime NULL, pid 3564: active\n    track {trID: (int32_t) 1, srte: (int32_t) 48000, mime: (char*) audio/ac4, #chn: (int32_t) 2} : active\n";
+        eq("B 站：不拿系统播放服务拆的格式", AudioDump.extractor(exAc4, 6326, false), null);
+        eq("Salt：用系统播放服务拆的格式", AudioDump.extractor(exAc4, 25329, true).kind, "AC4");
         eq("格式不对的行忽略", AudioFiles.parse("x y z\n1 2 3 4\n").size(), 0);
         // 11. 蓝牙
         eq("蓝牙", AudioDump.bluetooth("mCodecConfig: {codecName:LDAC,mCodecType:4,mCodecPriority:1000000,mSampleRate:0x8(96000),mBitsPerSample:0x2(24),mChannelMode:0x2(STEREO)}"), "LDAC 24bit/96kHz");
