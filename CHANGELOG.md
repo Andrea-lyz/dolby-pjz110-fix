@@ -193,20 +193,21 @@
 - 电脑测试：`tests/run_java.py` 全过（`HeadTrackTest` 46/46 通过，覆盖三轴佩戴倾角校正、90° 固件轴差校正、方向做反/非正交拦截、状态机防误跳及新旧存储格式兼容）。
 - 真机（2026-12-07，PJZ110 · OPPO Enco X3 · 60Hz 原生声场直连）：三步双向校准检出佩戴总偏角 28.1°（Pitch +21.6° / Roll -16.0° / Yaw +12.3°，RMS 拟合误差 4.07°），垂直点头与水平转头恢复笔直无串轴；页面排版与倒计时引导验证正常。
 
-## 1.4.0（正式版）：手机自带耳机空间音频换用 SADIE II 头部模型（默认 D2），杜比 App 可切换
+## 1.4.0（正式版）：手机自带耳机空间音频换用 SADIE II / FABIAN 头部模型（默认 SADIE D2），杜比 App 可切换
 - 起因：手机自带的耳机空间音频（OPLUS Spatializer）转头时声像变化不够顺。它的直达声头部模型（HRIR，250 个方向）放在 `/odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_{MUSIC,MOVIE}.bin`，无校验，纯数据。
 - 先证实这份文件真的被用来定位：把其中左右耳 HRIR 对调后，5.1 测试音（只在前左 / 前右响）在耳机里整体左右对调。文件只在音效实例新建时读一次（`init → initSession → getMusicRoomModel`），所以**换完要断开再连上耳机**才生效；只开关空间音频不一定会重读。
 - 文件格式（反推并核对）：0x0 早期反射 BRIR 16×2×1024；0x10008 起左耳 HRIR 250×256、0x2f410 起右耳；0x4ec00 起球面查表 12602×(三角形, 3 权重)，由它反推出 250 个节点是规整经纬网（0° 圈 72 个 / ±15° 各 36 / … / 两极各 1），方位以左为正、仰角以上为正。
 - 用 SADIE II（University of York，Apache 2.0；Armstrong 等，Applied Sciences 2018，doi:10.3390/app8112029）的 D1（KU100）、D2（KEMAR）48 kHz 256 点、已扩散场均衡的 HRIR 替换直达声那段：每个节点取同方向实测（不插值），直达声起点对齐原厂（平移 28 点），200 Hz–1 kHz 能量对齐原厂电平。早期反射、混响、查表全部保持原厂。转换脚本 `tools/spatializer/sofa2room.py`。
 - 真机盲听（PJZ110 · 蓝牙耳机）：静听三套差别很小；转头时 D2 最平滑、D1 次之。客观数据：水平面相邻 5° 节点 1–12 kHz 频谱跳变中位数 原厂 3.17 dB / D1 1.83 dB / D2 1.32 dB。
-- **实现**（`module/hrir.sh`、`module/hrir/sadie_d{1,2}.hrir`）：
-  - 仓库和模块里只放 SADIE 那一段（0x10010 起 256008 字节），不含 OPLUS 原厂数据；手机上以原厂文件为底拼出完整房间模型，拼前核对原厂 sha256、拼后核对结果 sha256（与试听用的文件逐字节一致），原厂文件不同（例如系统更新）就不替换。
-  - 用 NoMount 的路径规则（`nm rule add`）把上面两个路径指向拼好的文件：不改系统文件、不挂载，规则只在内存里，开机由 `service.sh` 按 `config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2，默认 `2`）设一次；重启或卸载模块即回原厂。
-  - 杜比 App「高级」页新增「空间音频头部模型」卡片（`HrirRow.java`）：原厂 / D1 KU100 / D2 KEMAR 三档即时切换并写入 `config.conf`，提示断开重连耳机生效；后台小程序新增固定命令 `hrircfg`、`set_hrir <0|1|2>`（仅认杜比 App UID，脚本成功才写设置）。模块「操作」状态页显示当前头部模型。
+- 第四档 FABIAN（TU Berlin 按真人取型、带躯干的人工头，CC BY-NC-SA 4.0，仅限非商业使用；Brinkmann 等，doi:10.14279/depositonce-5718）：取 `FABIAN_HRIR_measured_HATO_0`（头正对躯干），先卷积库内扩散场补偿 `CTF_measured_inverted_smoothed`，44.1 kHz 重采样到 48 kHz；它是每 2° 的网格，原厂要的 5°/15° 等方向取最近 3 个测量点按角距离反比加权（最远差 1°，双耳时间差差不到一个采样点）。核对：方位 90° 左耳先到、ILD +14.5 dB；与 D2 同方向频谱相关 0.55、上下颠倒仅 0.06；扩散场平均 2–16 kHz 在 ±2 dB 内；相邻 5° 跳变中位数 1.95 dB。真机试听：和 D2 都不错，作为第四个预置。`sofa2room.py` 随之支持均衡滤波、重采样和插值（SADIE D2 重新转换结果逐字节不变）。
+- **实现**（`module/hrir.sh`、`module/hrir/{sadie_d1,sadie_d2,fabian}.hrir`，出处和许可见 `module/hrir/NOTICE.txt`）：
+  - 仓库和模块里只放 SADIE / FABIAN 那一段（0x10010 起 256008 字节），不含 OPLUS 原厂数据；手机上以原厂文件为底拼出完整房间模型，拼前核对原厂 sha256、拼后核对结果 sha256（与试听用的文件逐字节一致），原厂文件不同（例如系统更新）就不替换。
+  - 用 NoMount 的路径规则（`nm rule add`）把上面两个路径指向拼好的文件：不改系统文件、不挂载，规则只在内存里，开机由 `service.sh` 按 `config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2 / `3` FABIAN，默认 `2`）设一次；重启或卸载模块即回原厂。
+  - 杜比 App「高级」页新增「空间音频头部模型」卡片（`HrirRow.java`）：原厂 / KU100 / KEMAR / FABIAN 四档即时切换并写入 `config.conf`，提示断开重连耳机生效；后台小程序新增固定命令 `hrircfg`、`set_hrir <0|1|2|3>`（仅认杜比 App UID，脚本成功才写设置）。模块「操作」状态页显示当前头部模型。
 - 另附 `tools/spatializer/hp_bin.py`：读写同目录 `HP_*.bin` 参数表（输入增益、早期反射 / 混响湿声、7.1.4 虚拟音箱方位等），本版未改动这些参数。
 - 杜比 App versionCode 25（versionName `AlphaDroid-port-3.1.3-20261208`）；模块 `1.4.0`（`versionCode 128`）。
-- 电脑测试：`tests/test_audioinfo.py` 62/62（含切换成功、失败不写设置、乱传参数拒绝）；`tests/run_java.py` 全过（含 `hrircfg` 解析）。
-- 真机（2026-12-08，PJZ110）：开机自动指向 D2，系统读到的文件与试听版 md5 一致；App 里原厂 ↔ D2 切换后规则、`config.conf`、实际读到的文件都跟着变；D1 在手机上拼接校验通过。
+- 电脑测试：`tests/test_audioinfo.py` 63/63（含切换成功、失败不写设置、乱传参数拒绝）；`tests/run_java.py` 全过（含 `hrircfg` 解析）。
+- 真机（2026-12-08，PJZ110）：开机自动指向 D2，系统读到的文件与试听版 md5 一致；App 里原厂 ↔ D2 切换后规则、`config.conf`、实际读到的文件都跟着变；D1 在手机上拼接校验通过；App 四个按钮与各档说明显示正常，点 FABIAN 后规则指向拼好的 `d3.bin`、`HRIR=3`，系统读到的文件与试听版 sha256 一致。
 
 ## 没测过
 有线（USB-C）耳机；扬声器下开空间音频；双声道 E-AC3 配合空间音频时不加环绕；QQ音乐里 AC4 播放中换声道（Salt 已测）。

@@ -186,7 +186,7 @@ public final class AudioDump {
         }
     }
 
-    /** 解析 “hrircfg <设置> <生效>”，各是 0~2；不认识就返回 null。 */
+    /** 解析 “hrircfg <设置> <生效>”，各是 0~3；不认识就返回 null。 */
     public static int[] parseHrirCfg(String text) {
         if (text == null) return null;
         String[] w = text.trim().split("\\s+");
@@ -194,7 +194,7 @@ public final class AudioDump {
         try {
             int want = Integer.parseInt(w[1]);
             int now = Integer.parseInt(w[2]);
-            if (want < 0 || want > 2 || now < 0 || now > 2) return null;
+            if (want < 0 || want > 3 || now < 0 || now > 3) return null;
             return new int[]{want, now};
         } catch (NumberFormatException e) {
             return null;

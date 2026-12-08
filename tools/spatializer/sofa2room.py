@@ -12,11 +12,13 @@
 某节点在某格点权重满值（32767）就是它的位置。得到的是规整经纬网（0° 圈 72 个、±15° 各 36 …… ±90° 各 1），
 方位以左为正（90° 时左耳先到），仰角以上为正。这些约定和 SOFA 的球坐标一致，已用原厂 HRIR 的双耳时间差和频谱核对。
 
-转换：每个节点取 SOFA 里同方向的测量（不插值，找不到就报错），整体平移让直达声起点对齐原厂（双耳时间差不变），
-再按 200 Hz–1 kHz 的平均能量对齐原厂电平，四舍五入成 int16。要求 SOFA 是 48 kHz，最好已做扩散场均衡。
+转换：每个节点取 SOFA 里同方向的测量；没有正好同方向的，取最近的 3 个测量按角距离反比加权
+（相邻测量点只差一两度时，双耳时间差的差别不到一个采样点，直接加权不会梳状滤波；超过 3° 就报错）。
+可选先卷积一个扩散场均衡滤波器（SOFA GeneralFIR，单声道，两耳共用），不是 48 kHz 的重采样到 48 kHz。
+然后整体平移让直达声起点对齐原厂（双耳时间差不变），再按 200 Hz–1 kHz 的平均能量对齐原厂电平，四舍五入成 int16。
 
-需要 numpy、h5py。用法：
-  python sofa2room.py 原厂房间模型.bin 输入.sofa 输出.bin
+需要 numpy、h5py、scipy（重采样时）。用法：
+  python sofa2room.py 原厂房间模型.bin 输入.sofa 输出.bin [扩散场均衡滤波器.sofa]
 """
 import struct
 import sys
@@ -60,10 +62,28 @@ def band_energy(x, fs=48000):
     return H[..., (fr >= 200) & (fr <= 1000)].mean()
 
 
+def unit(az, el):
+    a, e = np.radians(az), np.radians(el)
+    return np.stack([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)], axis=-1)
+
+
+def pick(ir, pos, az, el, max_deg=3.0):
+    """方向 (az, el) 的 HRIR：有同方向测量就直接用，否则最近 3 个按角距离反比加权。"""
+    d = np.degrees(np.arccos(np.clip(unit(pos[:, 0], pos[:, 1]) @ unit(az, el), -1, 1)))
+    k = np.argsort(d)[:3]
+    if d[k[0]] < 0.01:
+        return ir[k[0]], 0.0
+    if d[k[0]] > max_deg:
+        sys.exit(f'SOFA 里离 方位 {az} 仰角 {el} 最近的测量也差 {d[k[0]]:.1f}°，太远')
+    w = 1 / d[k]
+    return np.tensordot(w / w.sum(), ir[k], axes=1), float(d[k[0]])
+
+
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
-    tmpl, sofa, out = sys.argv[1:]
+    tmpl, sofa, out = sys.argv[1:4]
+    eq = sys.argv[4] if len(sys.argv) == 5 else None
     d = bytearray(open(tmpl, 'rb').read())
     if len(d) != SIZE or struct.unpack_from('<4h', d, 0x10008) != (250, 1, 256, 1):
         sys.exit('原厂房间模型大小或格式不对')
@@ -74,15 +94,23 @@ def main():
 
     f = h5py.File(sofa, 'r')
     fs = float(np.ravel(f['Data.SamplingRate'][:])[0])
+    ir, pos = f['Data.IR'][:].astype(float), f['SourcePosition'][:]
+    if eq:   # 扩散场均衡：和 HRIR 同采样率的单个 FIR，两耳共用
+        g = h5py.File(eq, 'r')
+        if float(np.ravel(g['Data.SamplingRate'][:])[0]) != fs:
+            sys.exit('均衡滤波器和 HRIR 采样率不同')
+        h = np.ravel(g['Data.IR'][:])
+        n = ir.shape[-1] + len(h) - 1
+        ir = np.fft.irfft(np.fft.rfft(ir, n) * np.fft.rfft(h, n), n)
     if fs != 48000:
-        sys.exit(f'SOFA 采样率是 {fs}，要 48000')
-    ir, pos = f['Data.IR'][:], f['SourcePosition'][:]
+        from fractions import Fraction
+        from scipy.signal import resample_poly
+        r = Fraction(48000, int(fs))
+        ir = resample_poly(ir, r.numerator, r.denominator, axis=-1)
+    picked = [pick(ir, pos, az, el) for az, el in dirs]
+    far = max(p[1] for p in picked)
     new = np.zeros((N, 2, TAPS))
-    for n, (az, el) in enumerate(dirs):
-        m = np.where((np.abs(((pos[:, 0] - az + 180) % 360) - 180) < 0.01) & (np.abs(pos[:, 1] - el) < 0.01))[0]
-        if not len(m):
-            sys.exit(f'SOFA 里没有方向 方位 {az} 仰角 {el}')
-        x = ir[m[0], :, :]
+    for n, (x, _) in enumerate(picked):
         if x.shape[-1] < TAPS:
             x = np.pad(x, ((0, 0), (0, TAPS - x.shape[-1])))
         new[n] = x[:, :TAPS]
@@ -111,7 +139,8 @@ def main():
     d[HRIR_R:HRIR_R + N * TAPS * 2] = q[:, 1, :].tobytes()
     assert len(d) == SIZE
     open(out, 'wb').write(d)
-    print(f'写出 {out}：平移 {shift} 点，增益 {20 * np.log10(g):+.1f} dB，峰值 {peak:.0f}')
+    print(f'写出 {out}：{fs:.0f} Hz{"（已重采样）" if fs != 48000 else ""}，插值最远 {far:.1f}°，'
+          f'平移 {shift} 点，增益 {20 * np.log10(g):+.1f} dB，峰值 {peak:.0f}')
 
 
 if __name__ == '__main__':

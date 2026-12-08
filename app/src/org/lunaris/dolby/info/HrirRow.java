@@ -29,7 +29,7 @@ import kotlin.jvm.functions.Function3;
 import org.lunaris.dolby.ui.components.ModernComponentsKt;
 
 /**
- * 杜比 App「高级」页里的“空间音频头部模型”卡片：原厂 / SADIE II D1（KU100）/ SADIE II D2（KEMAR，默认）。
+ * 杜比 App「高级」页里的“空间音频头部模型”卡片：原厂 / SADIE II D1（KU100）/ SADIE II D2（KEMAR，默认）/ FABIAN。
  * 换的是手机自带耳机空间音频的直达声 HRIR；由后台小程序调模块的 hrir.sh（NoMount 路径规则）并写入 config.conf。
  * 空间音频只在耳机连上时读一次，所以换完要断开再连上耳机。
  */
@@ -72,7 +72,7 @@ public final class HrirRow {
     }
 
     private static void select(int mode) {
-        if (mode < 0 || mode > 2 || wantState == null) return;
+        if (mode < 0 || mode > 3 || wantState == null) return;
         Integer cur = wantState.getValue();
         if (cur != null && cur == mode && nowState.getValue() != null && nowState.getValue() == mode) return;
         wantState.setValue(mode);
@@ -99,13 +99,20 @@ public final class HrirRow {
         String s;
         switch (want) {
             case 1:
-                s = zh ? "SADIE II D1：KU100 人工头实测，前后、侧方线索清楚" : "SADIE II D1: measured on a KU100 dummy head";
+                s = zh ? "KU100（SADIE II D1）：录音棚常用的人工头，只有头没有躯干。音色自然、通透，前后和侧方分得清；转头平滑度中等。"
+                       : "KU100 (SADIE II D1): studio dummy head, no torso. Natural, open tone with clear front/back cues; medium smoothness when turning.";
                 break;
             case 2:
-                s = zh ? "SADIE II D2（推荐）：KEMAR 人工头实测，转头时声像变化最平滑" : "SADIE II D2 (default): KEMAR dummy head, smoothest when turning";
+                s = zh ? "KEMAR（SADIE II D2，推荐）：按成年人平均体型做的人工头，带躯干，最通用。转头时声像变化最平滑、跟得最紧。"
+                       : "KEMAR (SADIE II D2, default): average-adult head and torso, the most universal fit. Smoothest, tightest image when turning.";
+                break;
+            case 3:
+                s = zh ? "FABIAN：按真人头型取模的人工头，带躯干。上下方向感更像真人，音色在 8 kHz 附近稍暗；转头平滑度介于 KU100 和 KEMAR 之间。数据仅限非商业使用。"
+                       : "FABIAN: head cast from a real person, with torso. More human-like up/down cues, slightly darker around 8 kHz; smoothness between KU100 and KEMAR. Non-commercial data.";
                 break;
             default:
-                s = zh ? "原厂：手机自带的头部模型" : "Stock: the phone's own head model";
+                s = zh ? "原厂：手机自带的头部模型。高频偏暗，转头时相邻方向音色变化较大，声像容易一格一格地跳。"
+                       : "Stock: the phone's own head model. Darker highs; larger tonal steps between directions when turning.";
                 break;
         }
         if (err == 1) return s + (zh ? "\n后台服务没有响应，请确认模块已生效、AUDIO_INFO=1" : "\nHelper not responding; check the module is active and AUDIO_INFO=1");
@@ -119,7 +126,7 @@ public final class HrirRow {
         private final float dp;
         private final TextView descView;
         private final LinearLayout track;
-        private final TextView[] btns = new TextView[3];
+        private final TextView[] btns = new TextView[4];
 
         PickerView(Context context) {
             super(context);
@@ -141,7 +148,7 @@ public final class HrirRow {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             addView(track);
 
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
                 final int mode = i;
                 TextView b = new TextView(context);
                 LayoutParams lp = new LayoutParams(0, dp(38), 1f);
@@ -174,9 +181,9 @@ public final class HrirRow {
             track.setBackground(trackBg);
 
             String[] labels = zh
-                    ? new String[]{"原厂", "D1 KU100", "D2 KEMAR"}
-                    : new String[]{"Stock", "D1 KU100", "D2 KEMAR"};
-            for (int i = 0; i < 3; i++) {
+                    ? new String[]{"原厂", "KU100", "KEMAR", "FABIAN"}
+                    : new String[]{"Stock", "KU100", "KEMAR", "FABIAN"};
+            for (int i = 0; i < 4; i++) {
                 boolean active = (i == want);
                 TextView b = btns[i];
                 b.setText(labels[i]);
