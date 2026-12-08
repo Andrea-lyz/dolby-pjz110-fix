@@ -23,10 +23,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.lunaris.dolby.info.Ac4Probe;
 import org.lunaris.dolby.info.AudioDump;
-import org.lunaris.dolby.info.AudioNames;
 import org.lunaris.dolby.info.InfoClient;
+import org.lunaris.dolby.info.PlaybackReader;
 import org.lunaris.dolby.service.DolbyStateStore;
 
 /**
@@ -98,7 +97,6 @@ public final class HeadTrackController {
     private volatile SpatialStatus spatialStatus = new SpatialStatus();
     private volatile long activeChannelMask = 0L;
     private volatile String activeCodec = null;
-    private final Ac4Probe ac4 = new Ac4Probe(6000L);   // 页面 2 秒刷一次，AC4 在不在解码最多 6 秒问一次
     private volatile boolean activeSpatialThread = false;
     private volatile boolean activityResumed = true;
     private volatile boolean screenVisible = false;
@@ -145,11 +143,12 @@ public final class HeadTrackController {
     private volatile AxisCalibration.Result activeCalibration;
     private String loadedCalKey = null;
 
+    private volatile int pollGen = 0;      // 会话编号：离开/暂停后，旧一轮的结果直接丢
+
     private final Runnable pollTask = new Runnable() {
         @Override public void run() {
             if (!polling) return;
-            refreshAudioAndSpatialAsync();
-            main.postDelayed(this, 2000L);
+            refreshAudioAndSpatialAsync();   // 做完了它自己排下一次，单线程上不会堆
         }
     };
 
@@ -400,9 +399,8 @@ public final class HeadTrackController {
         if (visible) {
             hasRef = false;
             hasSample = false;
-            refreshAudioAndSpatialAsync();
         }
-        updateLiveSession();
+        updateLiveSession();    // 轮询由 updateLiveSession 统一排，不重复提交
     }
 
     /** 将当前头部朝向归零设为正前方（0°, 0°, 0°），Root 桥在线时同步调用系统 recenterHeadTracker() 归正耳机真实声场。 */
@@ -531,6 +529,7 @@ public final class HeadTrackController {
             }
             if (!polling) {
                 polling = true;
+                pollGen++;
                 main.removeCallbacks(pollTask);
                 main.post(pollTask);
             }
@@ -539,6 +538,7 @@ public final class HeadTrackController {
             stopSensor();
             stopPosePolling();
             polling = false;
+            pollGen++;
             main.removeCallbacks(pollTask);
         }
     }
@@ -885,27 +885,20 @@ public final class HeadTrackController {
     }
 
     private void refreshAudioAndSpatialAsync() {
+        final int gen = pollGen;
         bg.execute(() -> {
+            if (!polling || gen != pollGen) return;      // 排队期间页面走了/换了一轮：这次 IO 就不做了
             SpatialStatus st = querySpatialStatus();
             long mask = 0L;
             String codec = null;
             boolean spatThread = false;
             try {
-                String flinger = InfoClient.ask("flinger").text;
-                AudioDump.Playing p = AudioDump.main(AudioDump.parse(flinger));
-                if (p != null) {
+                PlaybackReader.Snapshot snap = PlaybackReader.SYSTEM.sample();
+                AudioDump.Playing p = snap.playing;
+                if (p != null && snap.format != null) {
                     mask = p.mask;
                     spatThread = p.threadType == 7;
-                    String dump = InfoClient.ask("codecs").text;
-                    List<String> codecs = AudioDump.codecs(dump, p.pid);
-                    // 去掉只是备着、一帧不解的 AC4（Amazon 切到普通歌曲时会这样）；和通知用同一套判断
-                    codecs = ac4.filter(codecs, dump + "|" + p.pid + "/" + p.session + "/" + p.format + "/" + p.rate,
-                            android.os.SystemClock.elapsedRealtime(), () -> InfoClient.ask("ac4").text);
-                    if (!codecs.isEmpty()) {
-                        codec = AudioNames.codecKind(codecs.get(codecs.size() - 1));
-                        if ("AC4".equals(codec) && ac4.noObjects()) codec = "AC4 IMS";
-                    }
-                    if (codec == null) codec = AudioNames.compressed(p.format);
+                    codec = snap.format.label();
                 }
             } catch (Throwable ignored) {
             }
@@ -913,6 +906,7 @@ public final class HeadTrackController {
             final String fCodec = codec;
             final boolean fSpat = spatThread;
             main.post(() -> {
+                if (!polling || gen != pollGen) return;      // 页面走了/换了一轮，旧结果直接丢
                 spatialStatus = st;
                 systemHeadTrackEnabled = st.shouldShowDock();
                 syncSystemRecenter(st);
@@ -922,6 +916,11 @@ public final class HeadTrackController {
                 notifyDockVisibility();
                 UiObserver obs = observer;
                 if (obs != null) obs.onStatusChanged();
+                // 这一轮做完了才排下一次，单线程执行器里不会越堆越多
+                if (polling && gen == pollGen) {
+                    main.removeCallbacks(pollTask);
+                    main.postDelayed(pollTask, 2000L);
+                }
             });
         });
     }
