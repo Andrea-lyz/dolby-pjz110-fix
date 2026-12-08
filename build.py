@@ -69,10 +69,18 @@ AC4_CLIENT_FIX = [  # 位置、原指令、新指令
     (0x2cf738, 'ea230091', 'ea830191'),   # add x10, sp, #0x8 -> #0x60
     (0x2cf7b4, 'ec230091', 'ec830191'),   # add x12, sp, #0x8 -> #0x60
 ]
+# 外层每解完一帧都会问核心“这路输入节目是哪一种”（dlb_ac4dec_v2_get_input_presentation_channel_config）：
+#   0 = 对象内容（A-JOC），8 = IMS，10 = 带全景声内容的 IMS，其它 = 普通声道。
+# 原来只把它记成“是不是 IMS/对象”（是 1、不是 0，初值 1），变了才打一行 "channel_config(0x%x) in dlb_ac4dec_v2_decode"，
+# 所以 IMS 和 A-JOC 一开始不打、互相切换也不打。改成记“种类 + 2”（2 / 10 / 12，普通声道仍是 0）：
+# 每个解码器的第一帧、以及中途换了种类，都会打这一行，后台小程序据此认 AC4 IMS / A-JOC（不用读文件头）。
+# 这个值后面只按“零 / 非零”用（决定要不要关 IEQ），含义不变；多出来的只是 IMS/对象内容在第 2 帧把同样的设置再设一遍
+# （普通声道内容原来就是这样），tests/ac4core 在真机上逐样本比对过，解码结果一字节不差。
+AC4_KIND_LOG = (0x2d0e30, '35008052', '75080011')   # mov w21, #1 -> add w21, w3, #2
 PATCHED = {  # 打完补丁后应有的校验值，见 patch/patch_libs.py
     patch_libs.AIDL: '4ea073f978f64c61e6cc0fad5ae16111c1eb905812cd291599a5c4a177dca5e9',    # 换设备时转告杜比音效核心
     patch_libs.DMSHAL: '53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04',  # 解码器问设备时，答案从 HIDL 管理服务取；空间音频在处理双声道时不加环绕
-    AC4DEC: '41144818e64deae1fba833a4c6fb93fcdf2b96609604ad0eff66e558383ff6d4',  # AC4 调自己的初始化函数；支持 5.1 及 7.1.4（12 声道对象渲染）；AC4_IMS 开关；仅对 IMS 生效的实时 Q28 Biquad 调音（debug.mio.dolby.ac4tune=1..3）
+    AC4DEC: '2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072',  # AC4 调自己的初始化函数；支持 5.1 及 7.1.4（12 声道对象渲染）；AC4_IMS 开关；仅对 IMS 生效的实时 Q28 Biquad 调音（debug.mio.dolby.ac4tune=1..3）；每个解码器第一帧和换种类时打出核心报告的节目类型（见 AC4_KIND_LOG）
 }
 # NoMount 给新建的目录不会更新上级目录的链接数，检测软件能据此看出 /system_ext/lib64 和 /vendor/etc 被改过。
 # 所以不再新建目录：解码器的库直接放进 /system_ext/lib64（PJZ110 上没有同名文件），
@@ -235,7 +243,7 @@ def fix_ac4dec(lib):
             assert word >> 26 == 0x25 and at + ((word & 0x3ffffff) << 2) == AC4_QUERY_MEM or at in (0x2d0af8, 0x2d2514, 0x2d0dd8, 0x2cfeec, 0x2d4578), hex(at)
         to = AC4_HOOK_AT + slot
         b[o:o + 4] = ((0x94000000 if kind == 'bl' else 0x14000000) | ((to - at) // 4) & 0x3ffffff).to_bytes(4, 'little')
-    for at, old, new in [AC4_ROOM] + AC4_CLIENT_FIX:
+    for at, old, new in [AC4_ROOM, AC4_KIND_LOG] + AC4_CLIENT_FIX:
         assert b[off(at):off(at) + 4] == bytes.fromhex(old), hex(at)
         b[off(at):off(at) + 4] = bytes.fromhex(new)
     patch_libs.put_code(b, AC4_HOOK_AT, hook)

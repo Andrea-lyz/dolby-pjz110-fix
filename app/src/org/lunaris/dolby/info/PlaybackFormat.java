@@ -46,6 +46,16 @@ public final class PlaybackFormat {
         return new PlaybackFormat("AC4 IMS", f.decoder, f.source, true);
     }
 
+    /**
+     * 解码核心自己报告的节目类型（AC4 IMS / AC4 A-JOC / 普通声道的 AC4）：它说的就是正在解的这一路，以它为准，不算推断。
+     * 文件/拆轨信息说的是同一种、或那边只知道是 AC4，就留着（码率、对象数还能用）；对不上说明那份不是正在放的，丢掉。
+     */
+    public static PlaybackFormat byDecoder(PlaybackFormat f, String kind) {
+        AudioText.Source s = f.source;
+        if (s != null && s.kind != null && !s.kind.equals(kind) && !"AC4".equals(s.kind)) s = null;
+        return new PlaybackFormat(kind, f.decoder, s, false);
+    }
+
     public String label() {
         return kind == null ? "PCM" : kind;
     }

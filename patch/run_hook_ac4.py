@@ -51,7 +51,7 @@ changed = sorted({i & ~3 for i in range(len(ORIG)) if ORIG[i] != LIB[i]})
 outside = [hex(a) for a in changed if not AT <= a < AT + len(HOOK)]
 CLIENT = {0x2cf548: 0x52801001, 0x2cf684: 0xd10283ff, 0x2cfa08: 0x910283ff, 0x2cf728: 0x910183ed,   # 客户端只留了 2 声道的地方
           0x2cf72c: 0xa9067fff, 0x2cf738: 0x910183ea, 0x2cf7b4: 0x910183ec}
-check('改动只在这些位置', outside == [hex(a) for a in sorted([0x140, 0x148, 0x2cf234, 0x2cf3cc, 0x2cf4f0, 0x2cfeec, 0x2d017c, 0x2d04e0, 0x2d0af8, 0x2d0dd8, 0x2d24f8, 0x2d2514, 0x2d4578] + list(CLIENT))], outside)
+check('改动只在这些位置', outside == [hex(a) for a in sorted([0x140, 0x148, 0x2cf234, 0x2cf3cc, 0x2cf4f0, 0x2cfeec, 0x2d017c, 0x2d04e0, 0x2d0af8, 0x2d0dd8, 0x2d0e30, 0x2d24f8, 0x2d2514, 0x2d4578] + list(CLIENT))], outside)
 check('指针表 128 字节、栈帧加大 0x40、栈上指针表挪到 sp+0x60', all(word(LIB, a) == w for a, w in CLIENT.items()))
 check('代码段大小刚好包住补丁', int.from_bytes(LIB[0x140:0x148], 'little') == AT + len(HOOK) - 0x174000)
 for a, kind, slot in ((0x2d017c, 0x25, 0), (0x2d04e0, 0x25, 4), (0x2d0af8, 0x25, 8), (0x2cf234, 0x05, 12),
@@ -67,6 +67,27 @@ check('原来的两处 bl 都去 dlb_ac4dec_v2_query_mem', branch_to(ORIG, 0x2d0
 check('输出缓冲余量改成 53521', word(LIB, 0x2d24f8) == 0x929a2209 and word(ORIG, 0x2d24f8) == 0x92845b09)
 check('原来的输出方式表没动', [word(LIB, TABLE + 4 * i) for i in range(3)] == [0x200, 0x211, 0x210])
 check('原来的崩溃修复还在', branch_to(LIB, 0x2cf3cc) == (0x25, 0x2d1470) and branch_to(LIB, 0x2cf4f0) == (0x25, 0x2d1400))
+
+
+# ---------- 外层记“输入节目是哪一种”：0 对象、8 / 10 IMS 记成种类 + 2，其它记 0 ----------
+# 原来是 mov w21, #1（只分是不是）；把 0x2d0e0c..0x2d0e34 这一小段真跑一遍，看 w21 和留给日志的 w3
+def kind_of(lib, cfg):
+    got = {}
+    c = Cpu(load(lib[0x2d0e0c:0x2d0e34], 0x2d0e0c), {0x2d0e34: lambda c: got.update(w21=c.g('w21'), w3=c.g('w3'))})
+    c.x[0] = cfg
+    c.run(0x2d0e0c)
+    return got['w21'], got['w3']
+
+
+check('节目种类：只改了 0x2d0e30 这一条（mov w21, #1 -> add w21, w3, #2）',
+      word(ORIG, 0x2d0e30) == 0x52800035 and word(LIB, 0x2d0e30) == 0x11000875 and LIB[0x2d0e0c:0x2d0e30] == ORIG[0x2d0e0c:0x2d0e30]
+      and LIB[0x2d0e34:0x2d0e68] == ORIG[0x2d0e34:0x2d0e68])
+KINDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 31, 32, 40, 42, 0x200, 0xffffffff]
+check('节目种类：对象 0、IMS 8 / 10 记成 2 / 10 / 12，别的都是 0；交给日志的值不变',
+      [kind_of(LIB, v) for v in KINDS] == [(v + 2 if v in (0, 8, 10) else 0, v) for v in KINDS], [kind_of(LIB, v) for v in KINDS])
+check('节目种类：原来这三种都记成 1（初值也是 1，所以 IMS / 对象开头不打日志）',
+      [kind_of(ORIG, v) for v in KINDS] == [(1 if v in (0, 8, 10) else 0, v) for v in KINDS])
+check('节目种类：后面只按零 / 非零用（ldr w9, [x20, #0x90]；cbz w9）', [word(LIB, a) for a in (0x2d0f94, 0x2d0f98)] == [0xb9409289, 0x34000129])
 
 
 # ---------- 逐条执行 ----------

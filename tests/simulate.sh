@@ -632,13 +632,13 @@ ok '不建新目录：杜比 App 直接放进 /system_ext/priv-app' 'unzip -p "$
 ok '音频信息：小程序、App 和生成时的一致' '( while read -r s f; do case "$f" in *.apk) f=$APK ;; esac; [ "$(in_zip "$f")" = "$s" ] || exit 1; done < "$HERE/app/out/sha256.txt" ) && unzip -Z "$ZIP" audioinfo | grep -q "^-rwxr-xr-x"'
 ok '不建新目录：两个服务从 /system_ext/lib64 找库' '( for f in dolbycodecservice vendor.dolby.dms.service; do unzip -p "$ZIP" system/system_ext/bin/hw/$f | grep -qa "\$ORIGIN/../../lib64/dolbyaidl" && exit 1; unzip -p "$ZIP" system/system_ext/bin/hw/$f | grep -qa "\$ORIGIN/../../lib64" || exit 1; done )'
 ok '不建新目录：杜比配置改读 /odm/etc/dolby' '( for f in system/system_ext/lib64/libdlbdsservice_dolby.so system/vendor/lib64/libdlbdsservice.so; do unzip -p "$ZIP" $f | grep -qa "/vendor/etc/dolby" && exit 1; unzip -p "$ZIP" $f | grep -qa "/odm/etc////dolby/dax-default.xml" || exit 1; done )'
-ok '补丁：AC4 解码器是补好的' '[ "$(in_zip $AC4)" = 41144818e64deae1fba833a4c6fb93fcdf2b96609604ad0eff66e558383ff6d4 ]'
+ok '补丁：AC4 解码器是补好的' '[ "$(in_zip $AC4)" = 2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072 ]'
 ok '补丁：解码器那个库是补好的' '[ "$(in_zip $HAL)" = 53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04 ]'
 # AC4 解码器改过的地方（从 0 数的 4 字节，每处都得改到）：代码段大小 2 处（0x140、0x148）、
 # 两条调用（崩溃修复，0x2cf3cc、0x2cf4f0）、多声道/7.1.4 9 处、客户端只留 2 声道地方的 7 处；另外只有代码段末尾的补丁代码（0x2e25c0 起 6712 字节）
 ac4_diff_ok() {
   cmp -l <(unzip -p "$SRC" "$(orig $AC4)") <(unzip -p "$ZIP" $AC4) | awk '
-    BEGIN { n = split("320 328 2945588 2945996 2946288 2948844 2949500 2950368 2951928 2952664 2958584 2958612 2966904 2946376 2946692 2946856 2946860 2946872 2946996 2947592", a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+    BEGIN { n = split("320 328 2945588 2945996 2946288 2948844 2949500 2950368 2951928 2952664 2952752 2958584 2958612 2966904 2946376 2946692 2946856 2946860 2946872 2946996 2947592", a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
     { o = $1 - 1; k = o - o % 4; if (k in want) seen[k] = 1; else if (o < 3024320 || o >= 3031032) bad = 1 }
     END { for (k in want) if (!(k in seen)) bad = 1; exit bad }'
 }
@@ -668,7 +668,7 @@ else
   echo '跳过  补丁：设备换算、问设备（没有 gcc）'
 fi
 if command -v gcc >/dev/null && command -v python3 >/dev/null; then
-  ok '音频信息：小程序 63 项' 'python3 "$HERE/tests/test_audioinfo.py" "$HERE/app/helper/audioinfo.c" > "$W/ai.log" 2>&1 && grep -qx "小程序合计：通过 63，失败 0" "$W/ai.log"'
+  ok '音频信息：小程序 72 项' 'python3 "$HERE/tests/test_audioinfo.py" "$HERE/app/helper/audioinfo.c" > "$W/ai.log" 2>&1 && grep -qx "小程序合计：通过 72，失败 0" "$W/ai.log"'
 else
   echo '跳过  音频信息小程序（没有 gcc 或 python3）'
 fi

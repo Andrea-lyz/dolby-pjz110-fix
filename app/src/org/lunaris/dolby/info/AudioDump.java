@@ -167,11 +167,29 @@ public final class AudioDump {
         return w.length >= 3 && w[0].equals("ac4") && w[1].equals("0") && w[2].equals("1");
     }
 
-    /** ac4 回答是不是“恰好一个在忙、第一帧没对象”（ac4 1 1 1）：三字段旧回答、几个在忙、没扫到、有对象都不算。 */
+    /** ac4 回答是不是“恰好一个在忙、第一帧没对象”（ac4 1 1 1，后面带不带节目类型都行）：三字段旧回答、几个在忙、没扫到、有对象都不算。 */
     public static boolean ac4SoleNoObjects(String text) {
         if (text == null) return false;
         String[] w = text.trim().split("\\s+");
-        return w.length == 4 && w[0].equals("ac4") && w[1].equals("1") && w[3].equals("1");
+        return (w.length == 4 || w.length == 7) && w[0].equals("ac4") && w[1].equals("1") && w[3].equals("1");
+    }
+
+    /**
+     * ac4 回答里解码核心报告的节目类型（七项："ac4 在解码的个数 找没找到线程 没对象的个数 IMS 的个数 对象的个数 普通声道的个数"）。
+     * 恰好一个在解码、而且它的种类知道：返回 "AC4 IMS"、"AC4 A-JOC"（对象内容）或 "AC4"（普通声道）。
+     * 旧的四项回答、几个在解码、种类还不知道（旧的解码库不报），都返回 null。
+     */
+    public static String ac4DecoderKind(String text) {
+        if (text == null) return null;
+        String[] w = text.trim().split("\\s+");
+        if (w.length != 7 || !w[0].equals("ac4") || !w[1].equals("1")) return null;
+        try {
+            int ims = Integer.parseInt(w[4]), obj = Integer.parseInt(w[5]), chan = Integer.parseInt(w[6]);
+            if (ims < 0 || obj < 0 || chan < 0 || ims + obj + chan != 1) return null;
+            return ims == 1 ? "AC4 IMS" : obj == 1 ? "AC4 A-JOC" : "AC4";
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**
