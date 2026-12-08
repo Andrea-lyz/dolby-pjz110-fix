@@ -57,9 +57,15 @@ public final class PlaybackFormat {
         return false;
     }
 
+    /** 候选格式能不能承载这份提示：兼容，或 raw 直通解码器（PCM 外壳）载着 FLAC 数据。 */
+    private static boolean carries(String candidate, String hint) {
+        return compat(candidate, hint) || "PCM".equals(candidate) && "FLAC".equals(hint);
+    }
+
     /** 通用家族名 + 积极的子类型证据 -> 加细；已经具体的绝不降级。 */
     private static String refine(String kind, String srcKind) {
         if (srcKind == null) return kind;
+        if ("PCM".equals(kind) && "FLAC".equals(srcKind)) return srcKind;
         if ("E-AC3".equals(kind) && "E-AC3 JOC".equals(srcKind)) return srcKind;
         if ("AC4".equals(kind) && (srcKind.equals("AC4 A-JOC") || srcKind.equals("AC4 IMS"))) return srcKind;
         if ("DTS".equals(kind) && "DTS-HD".equals(srcKind)) return srcKind;
@@ -152,7 +158,7 @@ public final class PlaybackFormat {
         if (byKind.size() == 1) {
             String k = byKind.keySet().iterator().next();
             AudioText.Source src = hint(extracted, local);
-            String kind = refine(k, src != null && compat(k, src.kind) ? src.kind : null);
+            String kind = refine(k, src != null && carries(k, src.kind) ? src.kind : null);
             List<String> l = byKind.get(k);
             return new PlaybackFormat(kind, l.size() == 1 ? l.get(0) : null,
                     src != null && compat(kind, src.kind) ? src : null);
@@ -176,7 +182,7 @@ public final class PlaybackFormat {
         Set<String> resolved = new LinkedHashSet<>();
         Set<String> decoders = new LinkedHashSet<>();
         for (Map.Entry<String, List<String>> e : byKind.entrySet()) {
-            if (!compat(e.getKey(), hintKind)) continue;
+            if (!carries(e.getKey(), hintKind)) continue;
             resolved.add(refine(e.getKey(), src == null ? hintKind : src.kind));
             decoders.addAll(e.getValue());
         }

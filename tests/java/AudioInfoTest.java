@@ -497,6 +497,20 @@ public class AudioInfoTest {
         eq("合成：不收敛候选按拆轨通用格式", nc.kind, "E-AC3");
         eq("合成：不收敛不归因", nc.decoder, null);
         eq("合成：不收敛仍挂拆轨码率", nc.source != null ? nc.source.bitrate : 0, 448000L);
+        // raw 直通解码器（PCM 外壳）载着 FLAC：媒体服务拆出来的 FLAC 能归到它头上
+        AudioText.Source flac24 = src("FLAC", 2, 48000, 0);
+        flac24.bits = 24;
+        PlaybackFormat rf = resolve("00000005", Arrays.asList("c2.android.raw.decoder"), null, flac24);
+        eq("合成：raw 载 FLAC 是 FLAC", rf.kind, "FLAC");
+        eq("合成：raw 载 FLAC 归因 raw", rf.decoder, "c2.android.raw.decoder");
+        AudioDump.Playing praw = one(thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(20632, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        AudioText traw = AudioText.of(praw, rf, "手机扬声器", null, "0", true, "播放器", null);
+        eq("合成：raw FLAC 解码器行", traw.lines.get(1), "解码器：FLAC（系统解码器）");
+        eq("合成：raw FLAC 标题", traw.title, "FLAC · 2 声道 · 24bit/48kHz");
+        // 拆轨说是 PCM、文件是 FLAC（可能预热残留）：不兼容以拆轨为准，不挂 FLAC 码率
+        PlaybackFormat rp = resolve("00000005", Arrays.asList("c2.android.raw.decoder"), src("FLAC", 2, 48000, 900000), src("PCM", 2, 48000, 0));
+        eq("合成：raw PCM 不被旧 FLAC 文件盖", rp.kind, "PCM");
+        eq("合成：PCM 不挂 FLAC 码率", rp.source == null || rp.source.bitrate != 900000, true);
         // 预热顺序各种排列，实际活跃 AAC -> AAC
         String[] ac4aac = {"c2.dolby.ac4.decoder", "c2.android.aac.decoder"};
         List<List<String>> perms = Arrays.asList(
@@ -526,6 +540,21 @@ public class AudioInfoTest {
         List<AudioFiles.Entry> dupFd = AudioFiles.parse("100 20 5 1000 10\n100 21 5 1000 10\n100 22 6 2000 0\n");
         List<AudioFiles.Entry> dupFd2 = AudioFiles.parse("100 20 5 1000 400\n100 21 5 1000 400\n100 22 6 2000 0\n");
         eq("同一 inode 两个 fd 算一个", AudioFiles.pick(dupFd2, dupFd, 100, -1).inode, 5L);
+        // HeyTap 这种：应用捏着几个读完不动的旧文件（wav/m4a/flac 双描述符/mp3），真在放的在 mediaserver 手里
+        List<AudioFiles.Entry> hy0 = AudioFiles.parse("100 20 11 5000 5000\n100 21 12 6000 6000\n100 22 13 7000 7000\n100 23 13 7000 7000\n100 24 14 8000 8000\n300 81 7 8839527 1000\n");
+        eq("挑文件：应用一堆静态旧文件不挡系统的", AudioFiles.pick(hy0, new ArrayList<>(), 100, 300).inode, 7L);
+        List<AudioFiles.Entry> hy1 = AudioFiles.parse("100 20 11 5000 5000\n100 21 12 6000 6000\n100 22 13 7000 7000\n100 24 14 8000 8000\n300 81 7 8839527 1000\n");
+        List<AudioFiles.Entry> hy2 = AudioFiles.parse("100 20 11 5000 5000\n100 21 12 6000 6000\n100 22 13 7000 7000\n100 24 14 8000 8000\n300 81 7 8839527 1400\n");
+        eq("挑文件：系统的在动应用的静态 -> 系统的", AudioFiles.pick(hy2, hy1, 100, 300).inode, 7L);
+        List<AudioFiles.Entry> hy3 = AudioFiles.parse("100 20 11 5000 5000\n300 81 7 8839527 1000\n");
+        List<AudioFiles.Entry> hy4 = AudioFiles.parse("100 20 11 5000 5400\n300 81 7 8839527 1000\n");
+        eq("挑文件：应用的在动系统的静态 -> 应用的", AudioFiles.pick(hy4, hy3, 100, 300).inode, 11L);
+        List<AudioFiles.Entry> hy5 = AudioFiles.parse("100 20 11 5000 5400\n300 81 7 8839527 1400\n");
+        eq("挑文件：两边都在动不猜", AudioFiles.pick(hy5, hy3, 100, 300), null);
+        List<AudioFiles.Entry> hy6 = AudioFiles.parse("100 20 11 5000 5000\n300 81 7 8839527 1000\n300 82 8 9000000 2000\n");
+        eq("挑文件：系统两个 inode 都不动不猜，也不退回应用的", AudioFiles.pick(hy6, new ArrayList<>(), 100, 300), null);
+        List<AudioFiles.Entry> hy7 = AudioFiles.parse("100 20 11 5000 5000\n100 21 12 6000 6000\n");
+        eq("挑文件：没许可时应用几个静态不猜", AudioFiles.pick(hy7, new ArrayList<>(), 100, -1), null);
         // 10b. Salt 用系统播放器放 AC4 后暂停，去 B 站看视频：系统播放服务还开着 Salt 那首
         eq("系统播放器：独占", AudioDump.playerExclusive("25329\n", 25329), true);
         eq("系统播放器：重复同一行仍独占", AudioDump.playerExclusive("25329\n25329\n", 25329), true);
@@ -566,6 +595,14 @@ public class AudioInfoTest {
         // 行尾锚定：pid 字样出现在行中间不算属主头
         String exMid = "mediaserver 3588\n  note pid 999: active trailing\n    track {srte: (int32_t) 96000, mime: (char*) audio/flac, #chn: (int32_t) 2} : active\n";
         eq("拆文件：行中间的 pid 不算", AudioDump.extractors(exMid).active.isEmpty(), true);
+        // 系统播放服务拆 FLAC：MIME 是 audio/raw，按拆轨器名字认回 FLAC（真机 HeyTap 放 FLAC 就是这样）
+        String exFlac = "mediaserver 300\n  12-08 10:00:00: FLACExtractor for mime NULL, pid 300: active\n    track {srte: (int32_t) 48000, sbit: (int32_t) 24, mime: (char*) audio/raw, inpS: (int32_t) 32768, dura: (int64_t) 226073812, bits: (int32_t) 24, PCMe: (int32_t) 4, #chn: (int32_t) 2, #bps: (int32_t) 24} : active\n";
+        AudioText.Source sfl = AudioDump.uniqueExtractor(AudioDump.extractors(exFlac), 300);
+        eq("拆文件：FLACExtractor 的 raw 是 FLAC", sfl.kind, "FLAC");
+        eq("拆文件：FLAC 位深", sfl.bits, 24);
+        eq("拆文件：FLAC 采样率", sfl.rate, 48000);
+        String exWav = "mediaserver 300\n  12-08 10:00:00: WAVExtractor for mime NULL, pid 300: active\n    track {srte: (int32_t) 44100, mime: (char*) audio/raw, bits: (int32_t) 16, #chn: (int32_t) 2} : active\n";
+        eq("拆文件：WAVExtractor 的 raw 还是 PCM", AudioDump.uniqueExtractor(AudioDump.extractors(exWav), 300).kind, "PCM");
         // 11. 蓝牙
         eq("蓝牙", AudioDump.bluetooth("mCodecConfig: {codecName:LDAC,mCodecType:4,mCodecPriority:1000000,mSampleRate:0x8(96000),mBitsPerSample:0x2(24),mChannelMode:0x2(STEREO)}"), "LDAC 24bit/96kHz");
         eq("蓝牙没连", AudioDump.bluetooth("nothing here"), null);
@@ -924,5 +961,33 @@ public class AudioInfoTest {
         r.io.reads.put("100/20/5/1000", src("AC4", 2, 44100, 256000));
         sn = r.sample();
         eq("reader：采样率打架仍问 ac4", r.io.ac4Asks(), 1L);
+
+        // R. HeyTap 放 AC4 A-JOC：应用捏着几个静态旧文件，真在放的在 mediaserver 手里（独占系统播放器）
+        r = new Rig();
+        r.playPcm();
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 0\n");
+        r.io.texts.put("extractor", "mediaserver 300\n  12-08 10:00:00: MPEG4Extractor for mime NULL, pid 300: active\n    track {trID: (int32_t) 1, srte: (int32_t) 48000, mime: (char*) audio/ac4, #chn: (int32_t) 2} : active\n");
+        r.io.texts.put("files 100", "100 20 11 5000 5000\n100 21 12 6000 6000\n100 22 13 7000 7000\n100 23 13 7000 7000\n100 24 14 8000 8000\n300 81 7 8839527 1000\n");
+        AudioText.Source ajoc20 = src("AC4 A-JOC", 2, 48000, 768000);
+        ajoc20.objects = 20;
+        r.io.reads.put("300/81/7/8839527", ajoc20);
+        r.io.texts.put("player", "100\n");
+        sn = r.sample();
+        eq("reader：HeyTap 借到系统的在放文件", sn.format.kind, "AC4 A-JOC");
+        eq("reader：HeyTap 对象数 20", sn.format.source != null ? sn.format.source.objects : 0, 20);
+        eq("reader：HeyTap 归因杜比 AC4", sn.format.decoder, "c2.dolby.ac4.decoder");
+        // 不独占就不借：只剩拆轨的通用 AC4
+        r = new Rig();
+        r.playPcm();
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 0\n");
+        r.io.texts.put("extractor", "mediaserver 300\n  12-08 10:00:00: MPEG4Extractor for mime NULL, pid 300: active\n    track {trID: (int32_t) 1, srte: (int32_t) 48000, mime: (char*) audio/ac4, #chn: (int32_t) 2} : active\n");
+        r.io.texts.put("files 100", "100 20 11 5000 5000\n100 21 12 6000 6000\n300 81 7 8839527 1000\n");
+        r.io.reads.put("300/81/7/8839527", ajoc20);
+        r.io.texts.put("player", "100\n200\n");
+        sn = r.sample();
+        eq("reader：不独占不借只有通用 AC4", sn.format.kind, "AC4");
+        eq("reader：不独占不挂对象数", sn.format.source == null || sn.format.source.objects == 0, true);
     }
 }

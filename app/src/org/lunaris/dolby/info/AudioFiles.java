@@ -35,33 +35,48 @@ public final class AudioFiles {
     }
 
     /**
-     * 只有一个不同的 inode 就是它（同一文件开了几个描述符只算一个）；有好几个时，
-     * 看哪个在往前读（按 进程+描述符+inode 对上次的记录）；恰好一个在动是它，
-     * 否则不猜——绝不退回到上次的选择。
+     * 在往前读的（按 进程+描述符+inode 对上次的记录）优先：应用和系统播放服务的合在一起看，
+     * 恰好一个不同的 inode 在动就是它（同一文件开了几个描述符只算一个）。都没动时，
+     * 系统播放服务开着的优先于应用自己的——但哪边不止一个不同的 inode 都不猜，
+     * 绝不退回到上次的选择，也不拿应用那堆读完不动的旧文件凑数。
      *
      * @param app       播放应用的进程号
      * @param systemPid 系统播放服务的进程号（拆轨记录第一行的那个）；<=0 表示不许借用。
-     *                  应用自己没开文件时，只看这个进程开的，别的 mediaextractor 进程的不碰。
+     *                  只看这个进程开的，别的 mediaextractor 进程的不碰。
      */
     public static Entry pick(List<Entry> now, List<Entry> before, int app, int systemPid) {
-        List<Entry> c = new ArrayList<>();
-        for (Entry e : now) if (e.pid == app) c.add(e);
-        if (c.isEmpty() && systemPid > 0) {
-            for (Entry e : now) if (e.pid == systemPid) c.add(e);
+        List<Entry> mine = new ArrayList<>(), sys = new ArrayList<>();
+        for (Entry e : now) {
+            if (e.pid == app) mine.add(e);
+            else if (systemPid > 0 && e.pid == systemPid) sys.add(e);
         }
-        if (c.isEmpty()) return null;
-        Set<Long> inodes = new HashSet<>();
-        for (Entry e : c) inodes.add(e.inode);
-        if (inodes.size() == 1) return c.get(0);
+        // 在动的优先（应用和系统的混在一起看）：恰好一个不同的 inode 在往前读就是它，几个都在动不猜
         Set<Long> moved = new HashSet<>();
-        for (Entry e : c) {
-            for (Entry b : before) {
-                if (b.key().equals(e.key()) && b.pos != e.pos) { moved.add(e.inode); break; }
-            }
+        for (Entry e : mine) if (moving(e, before)) moved.add(e.inode);
+        for (Entry e : sys) if (moving(e, before)) moved.add(e.inode);
+        if (moved.size() == 1) {
+            long want = moved.iterator().next();
+            for (Entry e : mine) if (e.inode == want) return e;
+            for (Entry e : sys) if (e.inode == want) return e;
+            return null;
         }
-        if (moved.size() != 1) return null;
-        long want = moved.iterator().next();
-        for (Entry e : c) if (e.inode == want) return e;
-        return null;
+        if (moved.size() > 1) return null;
+        // 都没动：系统播放服务还开着文件时只看它的（应用自己那堆往往是读完不动的旧文件，
+        // 系统的说不清也绝不退回应用那堆静态的）；系统没开才看应用自己的；都不唯一不猜
+        if (!sys.isEmpty()) return single(sys);
+        return single(mine);
+    }
+
+    private static boolean moving(Entry e, List<Entry> before) {
+        for (Entry b : before) {
+            if (b.key().equals(e.key())) return b.pos != e.pos;
+        }
+        return false;
+    }
+
+    private static Entry single(List<Entry> l) {
+        Set<Long> inodes = new HashSet<>();
+        for (Entry e : l) inodes.add(e.inode);
+        return inodes.size() == 1 && !l.isEmpty() ? l.get(0) : null;
     }
 }

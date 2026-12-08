@@ -83,6 +83,8 @@ public final class AudioNames {
             case "audio/opus": return "Opus";
             case "audio/vorbis": return "Vorbis";
             case "audio/raw": return "PCM";
+            case "audio/x-wav": case "audio/wav": case "audio/vnd.wave": return "PCM";
+            case "audio/x-flac": return "FLAC";
             case "audio/vnd.dts": return "DTS";
             case "audio/vnd.dts.hd": return "DTS-HD";
             case "audio/true-hd": case "audio/truehd": case "audio/mlp": return "TrueHD";

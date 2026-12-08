@@ -251,6 +251,7 @@ public final class AudioDump {
     }
 
     private static final Pattern EX_PID = Pattern.compile(", pid (\\d+): (active|deleted)\\s*$");
+    private static final Pattern EX_OWNER = Pattern.compile("(\\w+)Extractor for mime");
     private static final Pattern EX_INT = Pattern.compile("(#chn|srte|brte|bits): \\(int32_t\\) (\\d+)");
     private static final Pattern EX_MIME = Pattern.compile("mime: \\(char\\*\\) ([\\w/.+-]+)");
 
@@ -264,12 +265,15 @@ public final class AudioDump {
         Extractors out = new Extractors();
         int owner = -1;
         boolean ownerActive = false;
+        String ownerClass = "";
         for (String line : dump.split("\n")) {
             if (line.startsWith("mediaserver ")) { out.system = number(line, 12); continue; }
             Matcher m = EX_PID.matcher(line);
             if (m.find()) {
                 owner = Integer.parseInt(m.group(1));
                 ownerActive = m.group(2).equals("active");
+                Matcher cm = EX_OWNER.matcher(line);
+                ownerClass = cm.find() ? cm.group(1) : "";
                 continue;
             }
             if (!ownerActive || !line.contains("track {") || !line.trim().endsWith(": active")) continue;
@@ -277,6 +281,8 @@ public final class AudioDump {
             if (!m.find() || !m.group(1).startsWith("audio/")) continue;
             AudioText.Source s = new AudioText.Source();
             s.kind = AudioNames.mimeKind(m.group(1));
+            // 系统播放服务拆 FLAC 这类 PCM 封装的格式时 MIME 只写 audio/raw：按拆轨器名字认回 FLAC
+            if ("audio/raw".equals(m.group(1)) && "FLAC".equals(ownerClass)) s.kind = "FLAC";
             m = EX_INT.matcher(line);
             while (m.find()) {
                 int v = Integer.parseInt(m.group(2));
