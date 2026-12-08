@@ -12,7 +12,8 @@ import java.util.function.LongSupplier;
  * - 播放特征（pid/uid/session/id/port/格式/声道/采样率/线程/设备）一变，文件读取位置历史等全部重来；
  *   跨播放绝不套用旧答案。
  * - 文件读取结果按 属主+描述符+inode+大小 缓存；读取失败、描述符消失/说不清、列表失败都清缓存，下次重试。
- * - ac4 探测最多 1.2 秒，只当“去掉备着不解码的 AC4”的消极证据用（绝不能用来加任何子类型）；
+ * - ac4 探测最多 1.2 秒：一是去掉备着不解码的 AC4；二是带回解码核心报告的节目类型（IMS / 对象 / 普通声道），
+ *   只在归因明确（这个进程唯一的厂商 AC4、别的进程没有、恰好一个在解码）时用它定 AC4 的子类型。
  *   原生压缩格式权威、拆轨证据已经选中别的解码器、或文件和拆轨都指认当前 AC4 时根本不问。
  *   缓存范围限本次播放 + 当前进程音频客户端实例签名 + 文件/拆轨特征，TTL 约 2 秒。
  * - 拆轨和文件先问；media.player 只在系统播放服务确实有活跃证据、又需要fallback时才问。
@@ -223,15 +224,20 @@ public final class PlaybackReader {
 
         PlaybackFormat fmt = PlaybackFormat.resolve(p.format, names, local, extracted);
 
-        // 严格的 IMS 推断（Amazon 的加密在线流那种：什么头都读不到，只剩第一帧证据）：
-        // 通用 AC4 + 没读过当前流的头 + 归因的就是厂商那颗 + 别的进程没有厂商 AC4 +
-        // 这次真的问过探测、且回答是“恰好一个在忙、第一帧没对象”。少任何一条都不猜。
-        if ("AC4".equals(fmt.kind)
-                && (fmt.source == null || !fmt.source.header)
+        // 解码器自己的证据（Amazon 的加密在线流那种什么头都读不到的也有）。前提：归因的就是厂商那颗、
+        // 别的进程没有厂商 AC4、这次真的问过探测。
+        // - 核心报告了节目类型（恰好一个在解码）：按它定 AC4 IMS / AC4 A-JOC / 普通 AC4，是直接证据；
+        // - 旧的解码库不报类型：通用 AC4 + 没读过当前流的头 + “恰好一个在忙、第一帧没对象”才推断 IMS，并打上推断标记。
+        if (fmt.kind != null && fmt.kind.startsWith("AC4")
                 && fmt.decoder != null && Ac4Probe.probedCodec(fmt.decoder)
-                && clients.foreignVendorAc4 == 0
-                && probed && AudioDump.ac4SoleNoObjects(probe.answer())) {
-            fmt = PlaybackFormat.asInferredIms(fmt);
+                && clients.foreignVendorAc4 == 0 && probed) {
+            String byCore = AudioDump.ac4DecoderKind(probe.answer());
+            if (byCore != null) {
+                fmt = PlaybackFormat.byDecoder(fmt, byCore);
+            } else if ("AC4".equals(fmt.kind) && (fmt.source == null || !fmt.source.header)
+                    && AudioDump.ac4SoleNoObjects(probe.answer())) {
+                fmt = PlaybackFormat.asInferredIms(fmt);
+            }
         }
         snap = new Snapshot(p, fmt);
         snapAt = clock.getAsLong();             // 按完成时间算，慢 IO 之后也能合并接下来的重复读

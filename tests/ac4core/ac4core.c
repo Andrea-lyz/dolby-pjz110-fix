@@ -16,6 +16,8 @@
 //   trl=-18 drct=-14   目标响度、DRC 目标（外层运行时 setParam 的 dvlo、drc）
 //   ieq=6 ieqp=0 angle=10   DAP 参数：IEQ 强度、IEQ 档位、扬声器角度（外层运行时的值）
 //   sw=1 endp2=0x210   解完第 sw 次后把输出配置换成 endp2（模拟播放中切换）
+//   cfg=4       前 4 次解码后各打一行：核心报告的输入节目类型（0 对象、8 / 10 IMS，其它是普通声道）和全景声标志
+//   reapply=1   解完第 1 次后把外层那几项设置原样再设一遍（外层发现节目类型变了就会这样做），配 wav= 比对输出有没有变
 // 只打印数字，不打印文件名。
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -570,6 +572,21 @@ int main(int argc, char **argv) {
             if (swat && ndec == swat) {   // 解完第 swat 次后换输出声道配置（模拟播放中切换）
                 int s2 = set_out(h, endp2);
                 fprintf(stdout, "第 %ld 次解码后把输出配置换成 %#x，返回 %d\n", ndec, endp2, s2);
+            }
+            {
+                static long cfgn = -1, reap = -1;
+                if (cfgn < 0) cfgn = opt(argc, argv, "cfg", 0), reap = opt(argc, argv, "reapply", 0);
+                if (cfgn && ndec <= cfgn) {
+                    f_get4 ic = fn("dlb_ac4dec_v2_get_input_presentation_channel_config"), ai = fn("dlb_ac4dec_v2_dec_get_atmos_indicator_flag");
+                    if (ic && ai)
+                        fprintf(stdout, "  第 %ld 次解码：出 %u 点，输入节目类型 %#llx，全景声标志 %llu\n", ndec, ns,
+                                (unsigned long long)(uint32_t)ic(h, 0, 0, 0), (unsigned long long)(uint32_t)ai(h, 0, 0, 0));
+                }
+                if (reap && ndec == reap) {
+                    int r0 = set_de(h, 0), r1 = set_out(h, endp), r2 = set_mix(h, rd32(W + 0x94)), r3 = set_trl(h, rd32(W + 0x98)),
+                        r4 = set_drct(h, rd32(W + 0x9c)), r5 = set_dap(h, W + 0xa0);
+                    fprintf(stdout, "第 %ld 次解码后把设置原样再设一遍，返回 %d %d %d %d %d %d\n", ndec, r0, r1, r2, r3, r4, r5);
+                }
             }
             if (ns > 8192) ns = 8192;
             if (ns < nmin) nmin = ns;

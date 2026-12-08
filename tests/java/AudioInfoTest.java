@@ -579,6 +579,20 @@ public class AudioInfoTest {
         eq("ac4 唯一没对象：没在忙不算", AudioDump.ac4SoleNoObjects("ac4 0 1 0"), false);
         eq("ac4 唯一没对象：三字段旧回答不算", AudioDump.ac4SoleNoObjects("ac4 1 1"), false);
         eq("ac4 唯一没对象：空不算", AudioDump.ac4SoleNoObjects(""), false);
+        eq("ac4 唯一没对象：七项回答也认", AudioDump.ac4SoleNoObjects("ac4 1 1 1 0 0 0\n"), true);
+        eq("ac4 唯一没对象：五项的怪回答不算", AudioDump.ac4SoleNoObjects("ac4 1 1 1 0"), false);
+        // 解码核心报告的节目类型（七项回答的后三个数：IMS / 对象 / 普通声道各几个）
+        eq("ac4 核心类型：IMS", AudioDump.ac4DecoderKind("ac4 1 1 1 1 0 0\n"), "AC4 IMS");
+        eq("ac4 核心类型：对象内容", AudioDump.ac4DecoderKind("ac4 1 1 0 0 1 0"), "AC4 A-JOC");
+        eq("ac4 核心类型：普通声道", AudioDump.ac4DecoderKind("ac4 1 1 1 0 0 1"), "AC4");
+        eq("ac4 核心类型：还不知道", AudioDump.ac4DecoderKind("ac4 1 1 1 0 0 0"), null);
+        eq("ac4 核心类型：几个在解码不认", AudioDump.ac4DecoderKind("ac4 2 1 1 1 1 0"), null);
+        eq("ac4 核心类型：没在解码不认", AudioDump.ac4DecoderKind("ac4 0 1 0 0 0 0"), null);
+        eq("ac4 核心类型：旧的四项回答不认", AudioDump.ac4DecoderKind("ac4 1 1 1"), null);
+        eq("ac4 核心类型：数对不上不认", AudioDump.ac4DecoderKind("ac4 1 1 1 1 1 0"), null);
+        eq("ac4 核心类型：不是数字不认", AudioDump.ac4DecoderKind("ac4 1 1 1 x 0 0"), null);
+        eq("ac4 核心类型：负数不认", AudioDump.ac4DecoderKind("ac4 1 1 1 2 -1 0"), null);
+        eq("ac4 核心类型：空", AudioDump.ac4DecoderKind(null), null);
         // 10c. 拆轨记录：自己 active、音轨也 active 才算
         String ex = "mediaserver 3588\nRecent extractors, most recent first:\n"
             + "  12-03 12:37:10: OggExtractor for mime NULL, pid 3588: deleted\n    track {srte: (int32_t) 48000, mime: (char*) audio/vorbis, #chn: (int32_t) 2, brte: (int32_t) 224000} : deleted\n"
@@ -1085,5 +1099,93 @@ public class AudioInfoTest {
         sn = r.sample();
         eq("reader：第三方 AC4 不问探测", r.io.ac4Asks(), 0L);
         eq("reader：第三方 AC4 不推断", sn.format.inferred, false);
+
+        // T. 解码核心自己报告节目类型（新的解码库每个解码器第一帧都报）：直接证据，不算推断
+        String pcm = thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26"));
+        r = coreRig(pcm, "ac4 1 1 1 1 0 0\n");
+        sn = r.sample();
+        eq("reader：核心说 IMS", sn.format.kind, "AC4 IMS");
+        eq("reader：核心说 IMS 不是推断", sn.format.inferred, false);
+        AudioText tco = AudioText.of(sn.playing, sn.format, "OPPO Enco X3", "LHDC V5 24bit/192kHz", "2", true, "Amazon Music", null);
+        eq("reader：核心说 IMS 解码器行不带推断", tco.lines.get(1), "解码器：AC4 IMS（杜比解码器）");
+        // 扬声器上没有第一帧记录（没对象的个数是 0），核心照样报
+        sn = coreRig(pcm, "ac4 1 1 0 1 0 0\n").sample();
+        eq("reader：没有第一帧记录也认核心说的 IMS", sn.format.kind + "/" + sn.format.inferred, "AC4 IMS/false");
+        // 对象内容：标 A-JOC，没有文件头就没有对象数
+        sn = coreRig(pcm, "ac4 1 1 0 0 1 0\n").sample();
+        eq("reader：核心说对象内容", sn.format.kind + "/" + sn.format.inferred, "AC4 A-JOC/false");
+        tco = AudioText.of(sn.playing, sn.format, "手机扬声器", null, "0", true, "Amazon Music", null);
+        eq("reader：核心说对象内容：解码器行", tco.lines.get(1), "解码器：AC4 A-JOC（杜比解码器）");
+        eq("reader：核心说对象内容：没有对象数", tco.lines.get(2), "声道：2（立体声）");
+        // 普通声道：就是 AC4，第一帧没对象也不再推断成 IMS
+        sn = coreRig(pcm, "ac4 1 1 1 0 0 1\n").sample();
+        eq("reader：核心说普通声道，不推断 IMS", sn.format.kind + "/" + sn.format.inferred, "AC4/false");
+        // 旧的解码库不报类型（后三个数都是 0）：退回第一帧没对象的推断
+        sn = coreRig(pcm, "ac4 1 1 1 0 0 0\n").sample();
+        eq("reader：核心没报类型，退回推断", sn.format.kind + "/" + sn.format.inferred, "AC4 IMS/true");
+        // 两个在解码：分不清哪个是这份播放的，不认
+        sn = coreRig(pcm, "ac4 2 1 1 1 1 0\n").sample();
+        eq("reader：两个在解码不认核心类型", sn.format.kind + "/" + sn.format.inferred, "AC4/false");
+        // 别的进程也开着厂商 AC4：不认
+        r = coreRig(pcm, "ac4 1 1 1 1 0 0\n");
+        r.io.texts.put("codecs", "  Processes:\n    Pid: 100\n      Client:\n        Name: c2.dolby.ac4.decoder\n    Pid: 200\n      Client:\n        Name: c2.dolby.ac4.decoder\n");
+        sn = r.sample();
+        eq("reader：别人也有厂商 AC4 不认核心类型", sn.format.kind + "/" + sn.format.inferred, "AC4/false");
+        // 读到文件头只知道是 AC4：核心说 IMS 就是 IMS，文件的码率留着
+        AudioText.Source genK = src("AC4", 2, 48000, 256000);
+        genK.header = true;
+        sn = coreRig(pcm, "ac4 1 1 1 1 0 0\n", genK).sample();
+        eq("reader：文件头通用 AC4 + 核心 IMS", sn.format.kind + "/" + sn.format.inferred, "AC4 IMS/false");
+        eq("reader：文件码率留着", sn.format.source != null ? sn.format.source.bitrate : 0, 256000L);
+        // 文件头说 A-JOC、核心也说对象内容：对象数留着
+        AudioText.Source ajK = src("AC4 A-JOC", 2, 48000, 768000);
+        ajK.header = true;
+        ajK.objects = 20;
+        sn = coreRig(pcm, "ac4 1 1 0 0 1 0\n", ajK).sample();
+        eq("reader：文件 A-JOC + 核心对象内容", sn.format.kind, "AC4 A-JOC");
+        eq("reader：对象数留着", sn.format.source != null ? sn.format.source.objects : 0, 20);
+        // 文件头说 IMS、核心说对象内容：文件不是正在放的那个，按核心的，文件信息丢掉
+        AudioText.Source imsK = src("AC4 IMS", 2, 48000, 305000);
+        imsK.header = true;
+        sn = coreRig(pcm, "ac4 1 1 0 0 1 0\n", imsK).sample();
+        eq("reader：文件 IMS 对核心对象内容，按核心", sn.format.kind, "AC4 A-JOC");
+        eq("reader：对不上的文件信息丢掉", sn.format.source, null);
+        // 文件头说 A-JOC、核心说普通声道：同样按核心，不挂对象数
+        sn = coreRig(pcm, "ac4 1 1 0 0 0 1\n", ajK).sample();
+        eq("reader：文件 A-JOC 对核心普通声道，按核心", sn.format.kind, "AC4");
+        eq("reader：不挂对不上的对象数", sn.format.source, null);
+        // HeyTap 冷启动：只有系统拆轨的通用 AC4，独占系统播放器，核心说对象内容 -> A-JOC（不用等文件）
+        r = coreRig(pcm, "ac4 1 1 0 0 1 0\n");
+        r.io.texts.put("extractor", "mediaserver 300\n  12-08 10:00:00: MPEG4Extractor for mime NULL, pid 300: active\n    track {trID: (int32_t) 1, srte: (int32_t) 48000, mime: (char*) audio/ac4, #chn: (int32_t) 2} : active\n");
+        r.io.texts.put("player", "100\n");
+        sn = r.sample();
+        eq("reader：冷启动只有系统拆轨 + 核心对象内容", sn.format.kind + "/" + sn.format.inferred, "AC4 A-JOC/false");
+        // 文件和拆轨已经互相印证：不问探测，按文件头
+        r = coreRig(pcm, "ac4 1 1 0 0 0 1\n", ajK);
+        r.io.texts.put("extractor", "mediaserver 300\n  12-08 10:00:00: MPEG4Extractor for mime NULL, pid 100: active\n    track {trID: (int32_t) 1, srte: (int32_t) 48000, mime: (char*) audio/ac4, #chn: (int32_t) 2} : active\n");
+        sn = r.sample();
+        eq("reader：文件和拆轨互证时不问探测", r.io.ac4Asks(), 0L);
+        eq("reader：互证时按文件头", sn.format.kind, "AC4 A-JOC");
+        // 原生 AC4 编号、第三方 AC4：都不问探测，核心类型用不上
+        r = coreRig(thread("AudioOut_3D", 1, "DIRECT", "48000", "0x22000000", "0x00000003", "0x400", false, track(100, 10390, "22000000", "00000003", 48000, 1, "0")), "ac4 1 1 1 1 0 0\n");
+        sn = r.sample();
+        eq("reader：原生 AC4 不问探测也不加细", r.io.ac4Asks() + "/" + sn.format.kind, "0/AC4");
+        r = coreRig(pcm, "ac4 1 1 1 1 0 0\n");
+        r.codecs("c2.android.ac4.decoder");
+        sn = r.sample();
+        eq("reader：第三方 AC4 不认核心类型", r.io.ac4Asks() + "/" + sn.format.kind, "0/AC4");
+    }
+
+    /** 厂商 AC4 解码器在放、辅助程序的 ac4 回答是 answer；给了 file 就当应用开着这个文件 */
+    static Rig coreRig(String flinger, String answer, AudioText.Source... file) {
+        Rig r = new Rig();
+        r.io.texts.put("flinger", flinger);
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", answer);
+        if (file.length > 0) {
+            r.io.texts.put("files 100", "100 20 5 1000 10\n");
+            r.io.reads.put("100/20/5/1000", file[0]);
+        }
+        return r;
     }
 }

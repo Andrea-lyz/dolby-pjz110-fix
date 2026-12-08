@@ -32,7 +32,7 @@
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
    - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态及当前音效场景）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
-   - 子类型只在证据确凿时报：AC4 IMS 限 dac4 里 v2 + 带编号 + 立体声 + 预虚拟化（常配同编号 v1 立体声兜底），AC4 A-JOC 取 `b_ajoc` 且对象数全篇无矛盾才报数，E-AC3 JOC 由 dec3 扩展标记或原生编号 `0x0a000001` 认定；按 ISO-BMFF 结构走进 `stsd` 的 `ac-4`/`ec-3` 条目读配置，结构截断、版本混杂、条目歧义或加密（`enca`）一律回落通用 AC4/E-AC3，通用杜比解码器只按证据加细、具体子格式绝不降级。唯一的例外会明确标出：读不到文件头时（如 Amazon 的加密在线流），若当前应用用的是唯一在解码的杜比 AC4 解码器、且钩子判定第一帧没有对象，就显示 AC4 IMS，并在通知的解码器行注明「推断」；普通声道型 AC4 同样没有对象，所以这只是推断，而且该信号只在耳机空间音频开启（12 声道模式）时才有。`ac4` 探测只是“备着没解码”的消极证据，证明不了谁在解码，`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`。
+   - 子类型只在证据确凿时报：AC4 IMS 限 dac4 里 v2 + 带编号 + 立体声 + 预虚拟化（常配同编号 v1 立体声兜底），AC4 A-JOC 取 `b_ajoc` 且对象数全篇无矛盾才报数，E-AC3 JOC 由 dec3 扩展标记或原生编号 `0x0a000001` 认定；按 ISO-BMFF 结构走进 `stsd` 的 `ac-4`/`ec-3` 条目读配置，结构截断、版本混杂、条目歧义或加密（`enca`）一律回落通用 AC4/E-AC3，通用杜比解码器只按证据加细、具体子格式绝不降级。读不到文件头时（如 Amazon 的加密在线流、应用把歌复制到私有目录再播），改看解码器自己的证据：杜比解码核心每解一帧都会报告输入节目的类型（对象内容 / IMS / 普通声道），模块只改原厂外层的一条指令（`build.py` 的 `AC4_KIND_LOG`），让它在每个解码器的第一帧、以及中途换了类型时把这个值打进日志，后台小程序读到后回给 App；当前应用用的是唯一在解码的杜比 AC4 解码器时，就按它显示 AC4 IMS / AC4 A-JOC（没有文件头就没有对象数）/ AC4，扬声器和耳机都一样，文件头和它对不上时以解码器为准。只有旧的解码库不报类型时，才退回“第一帧没有对象”的推断，并在通知的解码器行注明「推断」。`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`。
    - 参考：[audio-hal-enums.h](https://android.googlesource.com/platform/system/media/+/refs/heads/main/audio/include/system/audio-hal-enums.h)、[ResourceManagerService.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/services/mediaresourcemanager/ResourceManagerService.cpp)、[AC4Parser.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/media/module/extractors/mp4/AC4Parser.cpp)、[Dolby AC-4 IMS](https://ott.dolby.com/OnDelKits/AC-4/Dolby_AC-4_Online_Delivery_Kit_1.5/Documentation/Specs/AC4_DASH/help_files/topics/ac4_dash_c_signal_IMS.html)、[DDP Atmos ISOBMFF](https://ott.dolby.com/OnDelKits/DDP/Dolby_Digital_Plus_Online_Delivery_Kit_v1.5/Documentation/Playback/SDM/help_files/topics/c_id_ddp_atmos_isobmff_2.html)。
    - **高级页新增「AC4 全景声（IMS）」实时设置卡片**（`Ac4SettingsRow.java`）：提供「IMS 交给空间音频」开关（默认关，切歌生效）与「IMS 调音」4 档分段切换（关闭 / `1 清澈` / `2 杜比` / `3 浓郁`，默认 `2`，播放中约 0.5 秒实时生效）；经 `audioinfo` 新增的固定命令 `ac4cfg`、`set_ac4ims <0|1>`、`set_ac4tune <0|1|2|3>`（仅认杜比 App UID）即时 `setprop` 并原子持久化到 `config.conf`。
    - 按应用切换音效改看正在播放的应用：切到后台继续放不再退回默认；停止播放后回到可设置的「默认音效」。
@@ -270,7 +270,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
 
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
 python3 build.py              # 生成 dist/dolby_pjz110_fix-1.4.0.zip
-python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1551 项，100% 指令覆盖）
+python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
 bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 项）
 ```
 
@@ -281,7 +281,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 推送 `v*` 标签（如 `git tag v1.4.0 && git push origin v1.4.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,551 + 188 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 188 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
@@ -405,7 +405,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 2. **重定位 `libcodec2_soft_ac4dec_dolby.so`（`patch/hook_ac4.*` & `build.py`）**：
    - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,712 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
    - 更新 `patch/hook_ac4.ld` 中的 10 个外部符号地址（`sys_prop_get`、`log_print`、`orig_query_mem`、`orig_decode`、`orig_get_oamd`、`orig_processac4output`、`client_open`、`client_close`、`memcpy`、`memset`）。
-   - 更新 `build.py` 的 `AC4_MC`（8 处入口表跳转）、`AC4_ROOM`（64 KB 输出缓冲余量放大到 53,521 字节）、`AC4_CLIENT_FIX`（声道指针表扩容到 128 字节及 `processac4output` 栈帧偏移）以及 `AC4DEC_FIX`（如目标库也存在与 E-AC-3 同名符号冲突）。
+   - 更新 `build.py` 的 `AC4_MC`（8 处入口表跳转）、`AC4_ROOM`（64 KB 输出缓冲余量放大到 53,521 字节）、`AC4_CLIENT_FIX`（声道指针表扩容到 128 字节及 `processac4output` 栈帧偏移）、`AC4_KIND_LOG`（`ac4dec_wrapper_decode` 里记录输入节目类型的那条 `mov w21, #1`）以及 `AC4DEC_FIX`（如目标库也存在与 E-AC-3 同名符号冲突）。
    - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。
 3. **重定位 `libswdapaidl.so` / `libdmshal_dolby.so`**：
    - 同步更新 `patch/hook.ld`、`patch/hook_dms.ld` 与 `patch/patch_libs.py` 中的代码段空白位置、虚表槽位和原函数地址。
