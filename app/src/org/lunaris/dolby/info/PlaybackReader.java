@@ -197,10 +197,12 @@ public final class PlaybackReader {
         // 中间插过一段不需要探测的播放之后，回来必须重问
         if (authoritative || decided || corroborated || !hadVendorAc4) probe.reset();
         boolean idle = false;
+        boolean probed = false;
         if (hadVendorAc4 && !authoritative && !decided && !corroborated) {
             String probeKey = key + "|" + clients.signature + "|" + (picked == null ? "-" : picked.inode + "/" + picked.size)
                     + "|" + (extracted == null ? "-" : extracted.kind);
             names = probe.filter(names, probeKey, now, () -> io.text("ac4"));
+            probed = true;
             idle = true;
             for (String n : names) if (Ac4Probe.probedCodec(n)) { idle = false; break; }
         }
@@ -220,6 +222,17 @@ public final class PlaybackReader {
         }
 
         PlaybackFormat fmt = PlaybackFormat.resolve(p.format, names, local, extracted);
+
+        // 严格的 IMS 推断（Amazon 的加密在线流那种：什么头都读不到，只剩第一帧证据）：
+        // 通用 AC4 + 没读过当前流的头 + 归因的就是厂商那颗 + 别的进程没有厂商 AC4 +
+        // 这次真的问过探测、且回答是“恰好一个在忙、第一帧没对象”。少任何一条都不猜。
+        if ("AC4".equals(fmt.kind)
+                && (fmt.source == null || !fmt.source.header)
+                && fmt.decoder != null && Ac4Probe.probedCodec(fmt.decoder)
+                && clients.foreignVendorAc4 == 0
+                && probed && AudioDump.ac4SoleNoObjects(probe.answer())) {
+            fmt = PlaybackFormat.asInferredIms(fmt);
+        }
         snap = new Snapshot(p, fmt);
         snapAt = clock.getAsLong();             // 按完成时间算，慢 IO 之后也能合并接下来的重复读
         return snap;
