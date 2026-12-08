@@ -45,6 +45,8 @@
 7. **耳机空间音频换用 SADIE II / FABIAN 头部模型**（详见下方 [耳机空间音频头部模型](#耳机空间音频头部模型)）（`module/hrir.sh`、`tools/spatializer/sofa2room.py`、`HrirRow.java`）
    - 把手机自带空间音频房间模型里的直达声 HRIR（250 个方向）换成 [SADIE II](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0，doi:10.3390/app8112029）的 KU100（D1）、KEMAR（D2），或 TU Berlin 的 [FABIAN](https://doi.org/10.14279/depositonce-5718)（CC BY-NC-SA 4.0，仅限非商业使用）实测数据，早期反射与混响仍是原厂；默认 D2，转头时声像变化更平滑（相邻 5° 频谱跳变中位数由 3.17 dB 降到 1.32 dB）。
    - 仓库只含上述数据（出处与许可见 `module/hrir/NOTICE.txt`），手机上以原厂文件为底拼接并校验；通过 NoMount 路径规则生效，不改系统文件、不挂载。`config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2 / `3` FABIAN）或杜比 App「高级」页切换，**换完断开再连上耳机生效**。
+8. **游戏杜比全景声（三角洲行动等）**（`module/atmosgame.sh`）
+   - 游戏里的杜比插件要系统能建 5.1.2 OpenSL ES 播放器才开全景声；系统 `libwilhelm.so` 里 OPLUS 的 `checkAtmosGameSupport` 在音效类型是 `audiox` 时一律拒绝。开机在 zygote 之前把原厂库这个函数改成直接返回可以（8 字节）；同一个库还给 5.1.2 音轨标了 `AUDIO_FLAG_NEVER_SPATIALIZE`，一并去掉（4 字节），耳机空间音频开着时游戏的 5.1.2 交给空间音频渲染、可转头。校验后用 NoMount 路径规则替换，不改系统文件；`config.conf` 的 `ATMOS_GAME`（`0` 不改 / `1` 打开并交给空间音频 / `2` 只打开）可选，重启生效。
 
 完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
 

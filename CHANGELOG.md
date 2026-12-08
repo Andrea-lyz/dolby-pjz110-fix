@@ -209,5 +209,16 @@
 - 电脑测试：`tests/test_audioinfo.py` 63/63（含切换成功、失败不写设置、乱传参数拒绝）；`tests/run_java.py` 全过（含 `hrircfg` 解析）。
 - 真机（2026-12-08，PJZ110）：开机自动指向 D2，系统读到的文件与试听版 md5 一致；App 里原厂 ↔ D2 切换后规则、`config.conf`、实际读到的文件都跟着变；D1 在手机上拼接校验通过；App 四个按钮与各档说明显示正常，点 FABIAN 后规则指向拼好的 `d3.bin`、`HRIR=3`，系统读到的文件与试听版 sha256 一致。
 
+## 未发布：游戏杜比全景声（三角洲行动）
+- 三角洲行动的杜比插件（`libDolbyAtmosRenderer.so`）用 OpenSL ES 建一个 8 声道、48 kHz、float、5.1.2（`0xC003F`）播放器，建得出来才开全景声。
+- 更正 `各路杜比模块/三角洲行动_杜比全景声启用条件_分析报告.md` 的结论：报告里的探针把原生声道掩码直接传给了 Java 的 `AudioFormat`，两边的位排法不同（Java 左移 2 位），所以测出来“连 5.1 都不行”。按游戏原样调 OpenSL ES 实测：2.0 / 5.1 / 7.1 都能建，只有 5.1.2 被拒（`SL_RESULT_CONTENT_UNSUPPORTED`，日志 `Do not support Atmos game content`）。
+- 拒绝的是系统的 `/system/lib64/libwilhelm.so`：OPLUS 加的 `checkAtmosGameSupport`（`0x1e468`）。`ro.oplus.audio.effect.type` 含 `audiox` 或 `dirac` 就一律拒绝（本机是 `audiox_merge`），不含时还要 `libgameextimpl.so` 同意（本机没有这个库）。这个属性 AudioFlinger、音频策略、音效中心都在读，不能改。
+- 做法（`module/atmosgame.sh`，`config.conf` 的 `ATMOS_GAME`，默认 `1`）：开机在 post-fs-data 阶段拿手机上的原厂库，只把这个函数开头 8 字节改成 `mov w0,#1; ret`，核对校验值后用 NoMount 路径规则替换。zygote 一启动就加载了这个库，所以必须赶在 zygote 之前；规则只在内存里，改成 `0` 重启就恢复。原厂库和适配的版本不同时不改。
+- 真机（2026-12-08，PJZ110）：去掉检查后 5.1.2 播放器能建、能放，系统按 8 声道接收（`mChannelCount 8`），再混到当前输出；NoMount 规则加上 / 撤掉，`libwilhelm.so` 的校验值跟着变。
+- 游戏内实测（2026-12-08）：三角洲行动里杜比全景声选项可以打开了。
+- 对局中读到：游戏的 5.1.2 音轨（`0xC003F`，用途“游戏”）在放，但进的是普通混音输出，耳机空间音频开着却一条都没接。原因是同一个库建 5.1.2 播放器时把音轨属性标成 `flags=0x8000`（`AUDIO_FLAG_NEVER_SPATIALIZE`，`0x1f0bc` 的 `mov w8,#0x8000`），音频策略因此 `canBeSpatializedInt=0`；同时空间音频本身声明支持 5.1.2 输入。
+- 改成不标（`mov w8,#0`，用途仍是游戏），探针实测策略变成 `canBeSpatializedInt=1`，5.1.2 音轨进了空间音频输出（`SPATIALIZER`）。`ATMOS_GAME` 改为三档：`0` 不改，`1` 打开并交给空间音频（默认），`2` 只打开（上一版的做法）。
+- 对局实测（2026-12-08，BLE 耳机、空间音频多声道级别）：游戏的 5.1.2 音轨每次开始播放都进空间音频输出（`isSpatialized:1`），没有欠载。游戏只在有声音经过全景声总线时才开这条音轨，几秒一段，安静时停。
+
 ## 没测过
 有线（USB-C）耳机；扬声器下开空间音频；双声道 E-AC3 配合空间音频时不加环绕；QQ音乐里 AC4 播放中换声道（Salt 已测）。

@@ -61,6 +61,10 @@ else echo 'AC4：本次开机没打开多声道（模块本次没生效，或开
 set -- $(/system/bin/sh "$M/hrir.sh" status 2>/dev/null)
 case "$3" in 1) h='SADIE II D1（KU100）' ;; 2) h='SADIE II D2（KEMAR）' ;; 3) h='FABIAN' ;; *) h='原厂' ;; esac
 if [ "$2" = "$3" ]; then echo "头部模型：$h"; else echo "头部模型：现在是$h，和设置（$2）不同，重启或在杜比 App 里再选一次"; fi
+set -- $(/system/bin/sh "$M/atmosgame.sh" status 2>/dev/null)
+case "$2" in 0) g='设置为不改' ;; 2) g='设置为只打开（不交给空间音频）' ;; *) g='设置为打开并交给空间音频' ;; esac
+if [ "$2" = "$3" ]; then g="$g，已生效"; else g="$g，现在没生效；$(grep ATMOS_GAME "$R/post-fs-data.log" 2>/dev/null | tail -n 1)"; fi
+echo "游戏杜比全景声：$g"
 if [ "$(conf AUDIO_INFO)" = 0 ]; then echo '音频信息：设置为不提供'
 elif [ "$(getprop init.svc.mio-dolby-info)" = running ]; then echo '音频信息：后台小程序正常'
 else echo "音频信息：后台小程序没在运行；$(tail -n 1 "$R/audioinfo.log" 2>/dev/null)"; fi
