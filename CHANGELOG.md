@@ -219,6 +219,15 @@
 - 对局中读到：游戏的 5.1.2 音轨（`0xC003F`，用途“游戏”）在放，但进的是普通混音输出，耳机空间音频开着却一条都没接。原因是同一个库建 5.1.2 播放器时把音轨属性标成 `flags=0x8000`（`AUDIO_FLAG_NEVER_SPATIALIZE`，`0x1f0bc` 的 `mov w8,#0x8000`），音频策略因此 `canBeSpatializedInt=0`；同时空间音频本身声明支持 5.1.2 输入。
 - 改成不标（`mov w8,#0`，用途仍是游戏），探针实测策略变成 `canBeSpatializedInt=1`，5.1.2 音轨进了空间音频输出（`SPATIALIZER`）。`ATMOS_GAME` 改为三档：`0` 不改，`1` 打开并交给空间音频（默认），`2` 只打开（上一版的做法）。
 - 对局实测（2026-12-08，BLE 耳机、空间音频多声道级别）：游戏的 5.1.2 音轨每次开始播放都进空间音频输出（`isSpatialized:1`），没有欠载。游戏只在有声音经过全景声总线时才开这条音轨，几秒一段，安静时停。
+- 官方路线（`ATMOS_GAME=3`，改为默认）：对照一加 11（PHB110，原生杜比）。官方机上 5.1.2 音轨照样标“不做空间音频”，是 AudioFlinger 混音时交给杜比的游戏音效（`DAP_game`，uuid `3783c334-…`）渲染成双声道，由一加的 `libgameextimpl.so` 建。PJZ110 上要补齐四样：
+  - 游戏音效本身：`libswgamedap.so`（放成 `/vendor/lib64/soundfx/libswgdp.so`）和它要的 `libspatializerparamstorage.so`，音效配置里登记 `gamedap`；平时就加载，没人用时不建。
+  - 游戏音效的 AIDL 外壳 `libswgdpaidl.so`：由杜比音效外壳改出（三处字符串 + `patch/hook_gdp.c`）。原外壳只会“进几个声道出几个声道”：配置时输出照抄输入、处理量取输入输出两边较小值，5.1.2 进、双声道出时只处理四分之一，音轨卡住（3 秒 6 个缓冲）。补丁让配置按 AIDL 给的输入、输出布局填（`0xC003F` → `0x3`），处理量按输入算，每次读 N 帧 × 8 声道、写 N 帧 × 2 声道。
+  - 一加 11 的 `libgameextimpl.so`（`/system_ext/lib64`，本机没有）；`libwilhelm.so` 改成跳过 `audiox` 那道检查、交给它判断（`0x21600`，4 字节）。
+  - AudioFlinger 只在 `ro.oplus.audio.effect.type` 等于 `dolby` 时才让混音线程用游戏音效（`PlaybackThread` 构造时读，存在对象 `+0x43fc`）。不改属性（别处也在读），把 `libaudioflinger.so` 里读这个开关的三处 `b.ne` 改成 `nop`（`0x14a464`、`0x14d0cc`、`0x151cbc`）。
+  - 后三样都在开机时由 `atmosgame.sh` 核对原厂校验值、改好副本后用 NoMount 规则挂上；任何一样对不上就整档不开。
+- 真机（2026-12-08，PJZ110，档位 3 正式安装后重启）：探针放 5.1.2，日志 `setParameter(GAMEEXT, process type, -1)`、`configure(… inChannelMask = 0xC003F, outChannelMask = 0x3)`，杜比游戏音效每秒处理约 188 次（256 帧 / 48 kHz），音轨在普通混音线程上、用途“游戏”、0 次欠载。这条路不经过手机的空间音频，所以不跟着转头。
+- 对局实测（2026-12-08，档位 3，蓝牙耳机）：游戏日志 `isSupportAtmosGame: Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`，插件带顶部声道渲染；杜比游戏音效 `0xC003F → 0x3` 全程实时处理、0 次欠载，OPLUS 音效对这条音轨直通。用户听感：方位清楚。
+- 打包需要三个新的原厂文件放在 `stock/gamedap/`（见 `build.py` 的 `GAMEDAP_IN`）；CI 的私有资源包里也要加上，见 `release.yml`。
 
 ## 没测过
 有线（USB-C）耳机；扬声器下开空间音频；双声道 E-AC3 配合空间音频时不加环绕；QQ音乐里 AC4 播放中换声道（Salt 已测）。

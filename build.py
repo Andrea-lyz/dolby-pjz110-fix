@@ -96,6 +96,65 @@ DROP = ('system/vendor/lib64/dolbyaidl/', 'system/vendor/etc/audio/', VENDOR_DAX
 CODECS = 'system/vendor/etc/media_codecs_c2_audio.xml'
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
+# 游戏杜比（GameDAP，官方路线，见 module/atmosgame.sh 档位 3）：
+# 一加 11 这类官方杜比机上，游戏的 5.1.2 由 AudioFlinger 交给杜比的“游戏音效”（DAP_game）渲染成双声道。
+# 需要三个原厂文件（不在原压缩包里，放在 stock/gamedap/，不进 git）：
+GAMEDAP = os.path.join(HERE, 'stock', 'gamedap')
+GAMEDAP_IN = {  # 文件名：(校验值, 包内位置或 None, 标签)
+    # 杜比游戏音效核心，来自 hardware_dolby_OP13/proprietary/vendor/lib64/soundfx/libswgamedap.so
+    'libswgamedap.so': ('fc13739ce7a61e811d64e7f3c600456605e42e3cebfab64d5a4ab8679cb34302', 'system/vendor/lib64/soundfx/libswgdp.so', 'u:object_r:vendor_file:s0'),
+    # 上面那个库要用的参数库，同一来源（vendor/lib64/）；本机 /vendor/lib64 没有同名文件
+    'libspatializerparamstorage.so': ('6b839d1793930fed6da6a36c163be1f0e1b24322105af7ae73526c508c4d9b88', 'system/vendor/lib64/libspatializerparamstorage.so', 'u:object_r:vendor_file:s0'),
+    # 一加 11（PHB110）/system_ext/lib64/libgameextimpl.so：判断支不支持、在 AudioFlinger 里建游戏音效。
+    # 只在档位 3 由 atmosgame.sh 挂上，所以放在 atmosgame/ 里
+    'libgameextimpl.so': ('31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c', 'atmosgame/libgameextimpl.so', None),
+}
+# 游戏音效的 AIDL 外壳：拿原压缩包里杜比音效的外壳（libswdapaidl.so，没打过补丁的）改出一份
+GDP_AIDL = 'system/vendor/lib64/soundfx/libswgdpaidl.so'
+EFFECTS = 'system/odm/etc/audio_effects_config.xml'
+GDP_STR = [  # 位置、原字节、新字节（长度相同）
+    (0xdcdf, b'/vendor/lib64/soundfx/libswdap.so\0', b'/vendor/lib64/soundfx/libswgdp.so\0'),   # 加载的核心库
+    (0x116b0, b'9d4921da-8225-4f29-aefa-39537a04bcaa\0', b'3783c334-d3a0-4d13-874f-0032e5fb80e2\0'),   # 实现 uuid（DAP_game）
+    (0x54cf2, b'libswdapaidl.so\0', b'libswgdpaidl.so\0'),   # 自己的库名
+]
+GDP_HOOK = os.path.join(HERE, 'patch', 'out', 'hook_gdp.bin')   # 8 进 2 出，由 patch/build_hook.sh 编译
+GDP_HOOK_SHA = 'ccfcbb7848ced19e6131f7602d69c4af31f5794e6e017d788ce84ada13aae796'
+GDP_AT = 0x45240        # 代码段末尾空白处（与 hook_gdp.ld 一致）
+GDP_CALLS = [  # 位置、原指令、跳到补丁里哪里（相对 GDP_AT）、是否 bl
+    (0x1b5ec, 0xd10183ff, 0x000, False),   # DolbyDapEffect::effectProcessImpl 开头：整个换掉
+    (0x196fc, 0x52800089, 0x1d4, True),    # DolbyDapContext::applyConfig：mov w9,#4 前填好输入、输出声道
+    (0x2d8d4, 0xd342fc08, 0x208, True),    # EffectImpl::process：lsr x8,x0,#2（输出能写多少）按声道比换算
+]
+GDP_SHA = '95fd566caf9fdb8280d1d611e180d7cf50367d2a4a4cc5260642064b2f6611f5'
+GDP_EFFECTS = [  # 加进音效配置：(插在哪一行后面的前缀, 新行)
+    ('        <library name="dolby_dap_lab" ', '        <library name="dolby_gamedap" path="libswgdpaidl.so" />\n'),
+    ('        <effect name="dap" ', '        <effect name="gamedap" library="dolby_gamedap" uuid="3783c334-d3a0-4d13-874f-0032e5fb80e2" type="12ea851f-0e12-4bde-a5e5-71f5651e9f96" />\n'),
+]
+
+def gamedap_aidl(lib):
+    assert sha(lib) == patch_libs.AIDL_SHA
+    b = bytearray(lib)
+    for at, old, new in GDP_STR:
+        assert len(old) == len(new) and b[at:at + len(old)] == old, hex(at)
+        b[at:at + len(new)] = new
+    hook = open(GDP_HOOK, 'rb').read()
+    assert sha(hook) == GDP_HOOK_SHA, '补丁代码和审过的版本不同'
+    patch_libs.put_code(b, GDP_AT, hook)
+    for at, old, to, link in GDP_CALLS:
+        assert struct.unpack_from('<I', b, at)[0] == old, hex(at)
+        struct.pack_into('<I', b, at, (0x94000000 if link else 0x14000000) | (((GDP_AT + to - at) >> 2) & 0x3ffffff))
+    b = bytes(b)
+    assert sha(b) == GDP_SHA and len(b) == len(lib), sha(b)
+    return b
+
+def gamedap_effects(xml):
+    lines = xml.splitlines(True)
+    for prefix, new in reversed(GDP_EFFECTS):
+        at = [i for i, l in enumerate(lines) if l.startswith(prefix)]
+        assert len(at) == 1, prefix
+        lines.insert(at[0] + 1, new)
+    return ''.join(lines)
+
 def slim_codecs(xml):
     blocks = re.findall(r'[ \t]*<MediaCodec name="c2\.dolby\..*?</MediaCodec>\n', xml, re.S)
     assert len(blocks) == 2, blocks
@@ -229,6 +288,7 @@ def main():
         assert sha(b) == h, s
         if s.startswith(DROP): continue
         if s == CODECS: b = slim_codecs(b.decode()).encode()
+        if s == EFFECTS: b = gamedap_effects(b.decode()).encode(); done.add(s)
         if s in PATCHED: b = patched(s, b); done.add(s)
         if s in TEXT_FIX: b = fix_text(s, b); done.add(s)
         mode, label = labels[s]
@@ -240,7 +300,17 @@ def main():
             s, target, b = APK_NEW, '/' + APK_NEW[len('system/'):], app['LunarisDolby.apk']; done.add(APK_OLD)
         out[s] = b
         rows.append((s, target, len(b), mode, label))
-    assert done == set(PATCHED) | set(TEXT_FIX) | {APK_OLD}, done
+    assert done == set(PATCHED) | set(TEXT_FIX) | {APK_OLD, EFFECTS}, done
+    for f, (h, s, label) in GAMEDAP_IN.items():   # 游戏杜比
+        b = open(os.path.join(GAMEDAP, f), 'rb').read()
+        assert sha(b) == h, f
+        assert s not in out, s
+        out[s] = b
+        if label: rows.append((s, '/' + s[len('system/'):], len(b), '0644', label))
+    b = gamedap_aidl(z.read(patch_libs.AIDL))
+    assert GDP_AIDL not in out
+    out[GDP_AIDL] = b
+    rows.append((GDP_AIDL, '/' + GDP_AIDL[len('system/'):], len(b), '0644', 'u:object_r:vendor_file:s0'))
     assert sha(z.read(VENDOR_DAX)) == sha(out[ODM_DAX]), '两份杜比配置不同，不能只留 odm 那份'
     assert not any(t.startswith(('/system_ext/lib64/dolbyaidl', '/vendor/etc/dolby', '/system_ext/priv-app/LunarisDolby/')) for _, t, *_ in rows)
     out['files.tsv'] = ''.join(f'{s}\t{t}\t{n}\t{l}\n' for s, t, n, m, l in rows).encode()
