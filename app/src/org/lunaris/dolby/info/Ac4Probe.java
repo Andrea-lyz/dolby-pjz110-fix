@@ -25,6 +25,11 @@ public final class Ac4Probe {
         ttl = ttlMs;
     }
 
+    /** 当前缓存的回答原文（没问过是 null）。 */
+    public synchronized String answer() {
+        return answer;
+    }
+
     /** 缓存作废：播放停了/换了、原生格式已经权威、或 AC4 从名单里消失时调。 */
     public synchronized void reset() {
         key = null;

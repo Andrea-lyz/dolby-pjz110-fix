@@ -167,6 +167,13 @@ public final class AudioDump {
         return w.length >= 3 && w[0].equals("ac4") && w[1].equals("0") && w[2].equals("1");
     }
 
+    /** ac4 回答是不是“恰好一个在忙、第一帧没对象”（ac4 1 1 1）：三字段旧回答、几个在忙、没扫到、有对象都不算。 */
+    public static boolean ac4SoleNoObjects(String text) {
+        if (text == null) return false;
+        String[] w = text.trim().split("\\s+");
+        return w.length == 4 && w[0].equals("ac4") && w[1].equals("1") && w[3].equals("1");
+    }
+
     /**
      * 解析后台小程序 ac4cfg 命令的回答（"ac4cfg <ims 0|1> <tune 0..3> <mc 0|1>"）。
      * 格式不对返回 null。
@@ -213,6 +220,7 @@ public final class AudioDump {
     public static final class CodecClients {
         public final List<String> names = new ArrayList<>();
         public String signature = "";
+        public int foreignVendorAc4;    // 别的进程名下的厂商 AC4 解码器个数（探测是一家一个核心，别人也有就不能凭它推断）
     }
 
     private static final Pattern RM_ID = Pattern.compile("^\\s*Id:\\s*(-?\\d+)");
@@ -227,12 +235,15 @@ public final class AudioDump {
             if (line.contains("Events logs")) break;
             Matcher m = RM_PID.matcher(line);
             if (m.find()) { cur = Integer.parseInt(m.group(1)); curId = Long.MIN_VALUE; continue; }
-            if (cur != pid) continue;
             m = RM_ID.matcher(line);
             if (m.find()) { curId = Long.parseLong(m.group(1)); continue; }
             m = RM_NAME.matcher(line);
             if (m.find()) {
                 String n = m.group(1);
+                if (cur != pid) {
+                    if (Ac4Probe.probedCodec(n)) out.foreignVendorAc4++;
+                    continue;
+                }
                 if (AudioNames.codecKind(n) == null || n.contains("encoder")) continue;
                 out.names.add(n);
                 long id = curId != Long.MIN_VALUE ? curId : --seq;

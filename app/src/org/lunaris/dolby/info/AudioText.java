@@ -14,6 +14,7 @@ public final class AudioText {
         public long bitrate;
         public boolean average;      // 码率是用文件大小除以时长算的
         public int objects;          // AC4 A-JOC 还原出的对象数（dac4 里写的）
+        public boolean header;       // 这份信息是从文件头里读出来的（拆轨记录的没头， DRM 流的什么也读不到）
     }
 
     // 系统展开的通知最多 10 行，所以每一行都要尽量短
@@ -68,7 +69,7 @@ public final class AudioText {
         t.title = join(head, " · ");
 
         t.lines.add("设备：" + device + (bt != null ? "（" + bt + "）" : ""));
-        t.lines.add("解码器：" + (kind != null && by != null ? kind + "（" + by + "）" : by != null ? by : "原始编码未知"));
+        t.lines.add("解码器：" + (kind != null && by != null ? kind + "（" + by + (fmt.inferred ? "，推断" : "") + "）" : by != null ? by : "原始编码未知"));
 
         StringBuilder c = new StringBuilder("声道：");
         // AC4 的 MP4 音轨头里声道数规定写 2，不代表内容（对象流也写 2），不显示

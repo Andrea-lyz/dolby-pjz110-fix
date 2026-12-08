@@ -27,11 +27,23 @@ public final class PlaybackFormat {
     public final String decoder;
     /** 经过核对的文件/拆轨信息；对不上的一律 null，免得把别的歌的码率挂上来。 */
     public final AudioText.Source source;
+    /** 严格条件下的“第一帧没对象”推断（只有 AC4 -> AC4 IMS 一种）；直接证据得出的结论一律 false。 */
+    public final boolean inferred;
 
     private PlaybackFormat(String kind, String decoder, AudioText.Source source) {
+        this(kind, decoder, source, false);
+    }
+
+    private PlaybackFormat(String kind, String decoder, AudioText.Source source, boolean inferred) {
         this.kind = kind;
         this.decoder = decoder;
         this.source = source;
+        this.inferred = inferred;
+    }
+
+    /** 推断的 IMS 拷贝：除了名字换成 AC4 IMS、打上推断标记，解码器/来源都和原来一样。 */
+    public static PlaybackFormat asInferredIms(PlaybackFormat f) {
+        return new PlaybackFormat("AC4 IMS", f.decoder, f.source, true);
     }
 
     public String label() {
@@ -101,6 +113,7 @@ public final class PlaybackFormat {
         m.bitrate = extracted.bitrate > 0 ? extracted.bitrate : local.bitrate;
         m.average = extracted.bitrate > 0 ? extracted.average : local.average;
         m.objects = extracted.objects > 0 ? extracted.objects : local.objects;
+        m.header = extracted.header || local.header;
         return m;
     }
 

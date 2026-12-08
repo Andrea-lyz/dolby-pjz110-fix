@@ -65,6 +65,7 @@ public final class PlaybackSources {
         if (audioTracks != 1 || af == null) return null;
 
         AudioText.Source s = new AudioText.Source();
+        s.header = true;                                // 凡是读出来的都看过文件头
         s.kind = AudioNames.mimeKind(af.getString(MediaFormat.KEY_MIME));
         s.channels = af.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 0);
         s.rate = af.getInteger(MediaFormat.KEY_SAMPLE_RATE, 0);

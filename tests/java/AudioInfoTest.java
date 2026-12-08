@@ -573,6 +573,12 @@ public class AudioInfoTest {
         eq("AC4 在解码：留着", AudioDump.dropIdleAc4(amz, "ac4 1 1\n"), amz);
         eq("没有日志：拿不准就留着", AudioDump.dropIdleAc4(amz, "ac4 0 0\n"), amz);
         eq("旧的辅助程序不认这条命令：留着", AudioDump.dropIdleAc4(amz, ""), amz);
+        eq("ac4 唯一没对象：是", AudioDump.ac4SoleNoObjects("ac4 1 1 1"), true);
+        eq("ac4 唯一没对象：有对象不算", AudioDump.ac4SoleNoObjects("ac4 1 1 0"), false);
+        eq("ac4 唯一没对象：几个在忙不算", AudioDump.ac4SoleNoObjects("ac4 2 1 2"), false);
+        eq("ac4 唯一没对象：没在忙不算", AudioDump.ac4SoleNoObjects("ac4 0 1 0"), false);
+        eq("ac4 唯一没对象：三字段旧回答不算", AudioDump.ac4SoleNoObjects("ac4 1 1"), false);
+        eq("ac4 唯一没对象：空不算", AudioDump.ac4SoleNoObjects(""), false);
         // 10c. 拆轨记录：自己 active、音轨也 active 才算
         String ex = "mediaserver 3588\nRecent extractors, most recent first:\n"
             + "  12-03 12:37:10: OggExtractor for mime NULL, pid 3588: deleted\n    track {srte: (int32_t) 48000, mime: (char*) audio/vorbis, #chn: (int32_t) 2, brte: (int32_t) 224000} : deleted\n"
@@ -989,5 +995,95 @@ public class AudioInfoTest {
         sn = r.sample();
         eq("reader：不独占不借只有通用 AC4", sn.format.kind, "AC4");
         eq("reader：不独占不挂对象数", sn.format.source == null || sn.format.source.objects == 0, true);
+
+        // S. Amazon 式 DRM 流：读不到任何头，只有厂商 AC4 在忙、第一帧没对象 -> 严格推断 IMS
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        sn = r.sample();
+        eq("reader：Amazon 推断 IMS", sn.format.kind, "AC4 IMS");
+        eq("reader：Amazon 打了推断标记", sn.format.inferred, true);
+        eq("reader：Amazon 归因厂商", sn.format.decoder, "c2.dolby.ac4.decoder");
+        AudioText tin = AudioText.of(sn.playing, sn.format, "OPPO Enco X3", "LHDC V5 24bit/192kHz", "2", true, "Amazon Music", null);
+        eq("reader：推断解码器行", tin.lines.get(1), "解码器：AC4 IMS（杜比解码器，推断）");
+        eq("reader：推断解码器行一行放得下", width(tin.lines.get(1)) <= 18.0, true);
+        eq("reader：推断标题", tin.title, "AC4 IMS · 2 声道 · 48kHz");
+        // 第一帧有对象/说不准：不推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 0\n");
+        sn = r.sample();
+        eq("reader：没扫到没对象不推断", sn.format.kind, "AC4");
+        eq("reader：没扫到没对象没标记", sn.format.inferred, false);
+        // 几个在忙：不推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 2 1 2\n");
+        sn = r.sample();
+        eq("reader：几个在忙不推断", sn.format.kind, "AC4");
+        eq("reader：几个在忙没标记", sn.format.inferred, false);
+        // 别的进程也开着厂商 AC4：探测是共享核心，不能归到这份播放，不推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("codecs", "  Processes:\n    Pid: 100\n      Client:\n        Name: c2.dolby.ac4.decoder\n    Pid: 200\n      Client:\n        Name: c2.dolby.ac4.decoder\n");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        sn = r.sample();
+        eq("reader：别人也有厂商 AC4 不推断", sn.format.kind, "AC4");
+        eq("reader：别人也有厂商 AC4 没标记", sn.format.inferred, false);
+        // 读到文件头（通用 AC4）：有头就不是“什么也读不到”，不推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        r.io.texts.put("files 100", "100 20 5 1000 10\n");
+        AudioText.Source gen = src("AC4", 2, 48000, 256000);
+        gen.header = true;
+        r.io.reads.put("100/20/5/1000", gen);
+        sn = r.sample();
+        eq("reader：有文件头不推断", sn.format.kind, "AC4");
+        eq("reader：有文件头没标记", sn.format.inferred, false);
+        // 文件头说是 A-JOC：直接证据，不是推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        r.io.texts.put("files 100", "100 20 5 1000 10\n");
+        AudioText.Source aj5 = src("AC4 A-JOC", 2, 48000, 768000);
+        aj5.header = true;
+        aj5.objects = 20;
+        r.io.reads.put("100/20/5/1000", aj5);
+        sn = r.sample();
+        eq("reader：文件 A-JOC 不是推断", sn.format.kind, "AC4 A-JOC");
+        eq("reader：文件 A-JOC 没标记", sn.format.inferred, false);
+        // HeyTap 冷启动：只有系统拆轨的通用 AC4（拆轨记录没有“头”），独占 + 唯一在忙没对象 -> 也推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        r.io.texts.put("extractor", "mediaserver 300\n  12-08 10:00:00: MPEG4Extractor for mime NULL, pid 300: active\n    track {trID: (int32_t) 1, srte: (int32_t) 48000, mime: (char*) audio/ac4, #chn: (int32_t) 2} : active\n");
+        r.io.texts.put("player", "100\n");
+        sn = r.sample();
+        eq("reader：系统拆轨通用 AC4 也推断", sn.format.kind, "AC4 IMS");
+        eq("reader：系统拆轨推断标记", sn.format.inferred, true);
+        // 原生 AC4 编号：权威路径根本不问探测，不推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_3D", 1, "DIRECT", "48000", "0x22000000", "0x00000003", "0x400", false, track(100, 10390, "22000000", "00000003", 48000, 1, "0")));
+        r.codecs("c2.dolby.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        sn = r.sample();
+        eq("reader：原生 AC4 不问探测", r.io.ac4Asks(), 0L);
+        eq("reader：原生 AC4 不推断", sn.format.inferred, false);
+        // 只有第三方 AC4：探测对厂商核心有意义，第三方的不问也不推断
+        r = new Rig();
+        r.io.texts.put("flinger", thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000005", "00000003", 48000, 1, "-26")));
+        r.codecs("c2.android.ac4.decoder");
+        r.io.texts.put("ac4", "ac4 1 1 1\n");
+        sn = r.sample();
+        eq("reader：第三方 AC4 不问探测", r.io.ac4Asks(), 0L);
+        eq("reader：第三方 AC4 不推断", sn.format.inferred, false);
     }
 }
