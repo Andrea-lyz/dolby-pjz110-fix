@@ -107,7 +107,9 @@ public final class PlaybackSources {
                 if (s.rate <= 0) s.rate = num(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE));
                 if (s.bitrate <= 0) s.bitrate = num(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE));
                 if (us <= 0) us = num(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)) * 1000L;
-                if (s.kind == null) s.kind = AudioNames.mimeKind(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE));
+                String cm = AudioNames.mimeKind(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE));
+                if (s.kind == null) s.kind = cm;
+                else if ("PCM".equals(s.kind) && "FLAC".equals(cm)) s.kind = "FLAC";   // MediaExtractor 把 FLAC 解成 PCM 递进来，MMR 还认得原格式
             } catch (Exception e) {
                 Log.d(TAG, "retriever: " + e);
             } finally {
