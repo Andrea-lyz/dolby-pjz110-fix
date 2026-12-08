@@ -209,7 +209,9 @@
 - 电脑测试：`tests/test_audioinfo.py` 63/63（含切换成功、失败不写设置、乱传参数拒绝）；`tests/run_java.py` 全过（含 `hrircfg` 解析）。
 - 真机（2026-12-08，PJZ110）：开机自动指向 D2，系统读到的文件与试听版 md5 一致；App 里原厂 ↔ D2 切换后规则、`config.conf`、实际读到的文件都跟着变；D1 在手机上拼接校验通过；App 四个按钮与各档说明显示正常，点 FABIAN 后规则指向拼好的 `d3.bin`、`HRIR=3`，系统读到的文件与试听版 sha256 一致。
 
-## 未发布：游戏杜比全景声（三角洲行动）
+## 1.5.0（正式版）：游戏杜比全景声（三角洲行动，默认走杜比游戏音效）；音频信息按解码器自报认出 AC4 IMS / A-JOC
+
+### 游戏杜比全景声（三角洲行动）
 - 三角洲行动的杜比插件（`libDolbyAtmosRenderer.so`）用 OpenSL ES 建一个 8 声道、48 kHz、float、5.1.2（`0xC003F`）播放器，建得出来才开全景声。
 - 更正 `各路杜比模块/三角洲行动_杜比全景声启用条件_分析报告.md` 的结论：报告里的探针把原生声道掩码直接传给了 Java 的 `AudioFormat`，两边的位排法不同（Java 左移 2 位），所以测出来“连 5.1 都不行”。按游戏原样调 OpenSL ES 实测：2.0 / 5.1 / 7.1 都能建，只有 5.1.2 被拒（`SL_RESULT_CONTENT_UNSUPPORTED`，日志 `Do not support Atmos game content`）。
 - 拒绝的是系统的 `/system/lib64/libwilhelm.so`：OPLUS 加的 `checkAtmosGameSupport`（`0x1e468`）。`ro.oplus.audio.effect.type` 含 `audiox` 或 `dirac` 就一律拒绝（本机是 `audiox_merge`），不含时还要 `libgameextimpl.so` 同意（本机没有这个库）。这个属性 AudioFlinger、音频策略、音效中心都在读，不能改。
@@ -228,6 +230,12 @@
 - 真机（2026-12-08，PJZ110，档位 3 正式安装后重启）：探针放 5.1.2，日志 `setParameter(GAMEEXT, process type, -1)`、`configure(… inChannelMask = 0xC003F, outChannelMask = 0x3)`，杜比游戏音效每秒处理约 188 次（256 帧 / 48 kHz），音轨在普通混音线程上、用途“游戏”、0 次欠载。这条路不经过手机的空间音频，所以不跟着转头。
 - 对局实测（2026-12-08，档位 3，蓝牙耳机）：游戏日志 `isSupportAtmosGame: Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`，插件带顶部声道渲染；杜比游戏音效 `0xC003F → 0x3` 全程实时处理、0 次欠载，OPLUS 音效对这条音轨直通。用户听感：方位清楚。
 - 打包需要三个新的原厂文件放在 `stock/gamedap/`（见 `build.py` 的 `GAMEDAP_IN`）；CI 的私有资源包里也要加上，见 `release.yml`。
+
+### 音频信息（通知 / App）
+- 通知和 App 里的音频信息改为同一条合成路径：原生编号、解码器名单、活跃拆轨、在动文件几份证据统一判定，两处显示一致；只认证据明确的解码器和独占系统播放器的应用，不再把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
+- 系统播放器正在读的文件改为按实际读取位置挑选：欢太音乐会一直开着前几首歌的文件，以前因此选错文件，AC4 A-JOC / E-AC3 JOC 退回成通用写法。FLAC 由系统解析后以 `audio/raw` 交给 `c2.android.raw.decoder`，以前显示成 PCM，现在写 FLAC。
+- 读不到文件头时（Amazon Music 的加密在线流、应用把歌复制到私有目录再播）改看解码器自己的证据：杜比解码核心每解一帧都会报告节目类型（对象内容 / IMS / 普通声道），模块只改原厂外层一条指令（`build.py` 的 `AC4_KIND_LOG`），在每个解码器第一帧和中途换类型时把这个值写进日志；当前应用用的是唯一在解码的杜比 AC4 解码器时，就按它显示 AC4 IMS / AC4 A-JOC / AC4，扬声器和耳机都一样，与文件头冲突时以解码器为准。旧解码库不报类型时才退回“第一帧没有对象”的推断，并在解码器行注明「推断」。
+- 杜比 App versionCode 27（versionName `AlphaDroid-port-3.1.3-20261208`）；模块 `1.5.0`（`versionCode 129`）。
 
 ## 没测过
 有线（USB-C）耳机；扬声器下开空间音频；双声道 E-AC3 配合空间音频时不加环绕；QQ音乐里 AC4 播放中换声道（Salt 已测）。
