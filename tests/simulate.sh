@@ -653,12 +653,12 @@ else
   echo '跳过  补丁：AC4 多声道代码逐条执行（未找到 NDK llvm-objdump 或 python；可设置 NDK_BIN 后另跑 python patch/run_hook_ac4.py）'
 fi
 same=0; diff=
-while IFS=$'	' read -r s _ _; do # 除了两个补过的库和精简过的解码清单，都和原模块一样
+while IFS=$'	' read -r s _ _; do # 除了补过的库、精简过的解码清单和游戏杜比加的几个文件，都和原模块一样
   if [ "$(in_zip "$s")" = "$(unzip -p "$SRC" "$(orig "$s")" | sha256sum | cut -d' ' -f1)" ]; then same=$((same+1)); else diff="$diff ${s##*/}"; fi
 done < <(unzip -p "$ZIP" files.tsv)
 ok '补丁：其他文件和原模块完全一样' '[ "$(echo $diff | tr " " "
 " | sort | tr "
-" " ")" = "LunarisDolby.apk dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libswdapaidl.so media_codecs_c2_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 44 ]'
+" " ")" = "LunarisDolby.apk audio_effects_config.xml dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libspatializerparamstorage.so libswdapaidl.so libswgdp.so libswgdpaidl.so media_codecs_c2_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 43 ]'
 ok '补丁：文件大小没变，登记表对得上' '[ "$(unzip -p "$ZIP" files.tsv | awk -F"	" -v a=$AIDL -v b=$HAL -v c=$AC4 "\$1==a||\$1==b||\$1==c{print \$3}" | sort | tr "
 " " ")" = "337721 348113 3664001 " ]'
 if command -v gcc >/dev/null; then

@@ -63,7 +63,7 @@ jobs:
           # Rebuild from source to verify clean compilation and zero relocations
           cp -a patch/out /tmp/repo_patch_out
           bash patch/build_hook.sh
-          for h in hook hook_dms hook_ac4; do
+          for h in hook hook_dms hook_ac4 hook_gdp; do
             rel=$("$NDK_BIN/llvm-readelf" -r "patch/out/$h.elf" | grep -c R_AARCH64 || true)
             test "$rel" -eq 0
           done
@@ -110,6 +110,11 @@ jobs:
             cp /tmp/base_assets/orig_dolby_ksu.zip "一加13官方c17103杜比全景+解码器_KSU_1.zip"
             cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
             cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
+            # 游戏杜比（ATMOS_GAME=3）要的三个原厂文件，见 build.py 的 GAMEDAP_IN
+            mkdir -p stock/gamedap
+            for f in libswgamedap.so libspatializerparamstorage.so libgameextimpl.so; do
+              cp "/tmp/base_assets/$f" "stock/gamedap/$f"
+            done
             HAVE_INPUTS=true
           elif [ -n "$ORIG_ZIP_URL" ] && [ -n "$STOCK_PLAYER_URL" ] && [ -n "$STOCK_NUPLAYER_URL" ]; then
             dl() {
@@ -171,6 +176,7 @@ jobs:
             patch/out/hook.bin \
             patch/out/hook_dms.bin \
             patch/out/hook_ac4.bin \
+            patch/out/hook_gdp.bin \
             patch/out/nuplayer.bin \
             app/out/audioinfo \
             module/

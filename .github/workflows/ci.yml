@@ -50,7 +50,7 @@ jobs:
       - name: Build ARM64 binary patches & verify constraints
         run: |
           bash patch/build_hook.sh
-          for h in hook hook_dms hook_ac4; do
+          for h in hook hook_dms hook_ac4 hook_gdp; do
             rel=$("$NDK_BIN/llvm-readelf" -r "patch/out/$h.elf" | grep -c R_AARCH64 || true)
             echo "$h relocations: $rel"
             test "$rel" -eq 0
