@@ -45,9 +45,10 @@
 7. **耳机空间音频换用 SADIE II / FABIAN 头部模型**（详见下方 [耳机空间音频头部模型](#耳机空间音频头部模型)）（`module/hrir.sh`、`tools/spatializer/sofa2room.py`、`HrirRow.java`）
    - 把手机自带空间音频房间模型里的直达声 HRIR（250 个方向）换成 [SADIE II](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0，doi:10.3390/app8112029）的 KU100（D1）、KEMAR（D2），或 TU Berlin 的 [FABIAN](https://doi.org/10.14279/depositonce-5718)（CC BY-NC-SA 4.0，仅限非商业使用）实测数据，早期反射与混响仍是原厂；默认 D2，转头时声像变化更平滑（相邻 5° 频谱跳变中位数由 3.17 dB 降到 1.32 dB）。
    - 仓库只含上述数据（出处与许可见 `module/hrir/NOTICE.txt`），手机上以原厂文件为底拼接并校验；通过 NoMount 路径规则生效，不改系统文件、不挂载。`config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2 / `3` FABIAN）或杜比 App「高级」页切换，**换完断开再连上耳机生效**。
-8. **游戏杜比全景声（三角洲行动等）**（`module/atmosgame.sh`）
-   - 游戏里的杜比插件要系统能建 5.1.2 OpenSL ES 播放器才开全景声；系统 `libwilhelm.so` 里 OPLUS 的 `checkAtmosGameSupport` 在音效类型是 `audiox` 时一律拒绝。开机在 zygote 之前把原厂库这个函数改成直接返回可以（8 字节）；同一个库还给 5.1.2 音轨标了 `AUDIO_FLAG_NEVER_SPATIALIZE`，一并去掉（4 字节），耳机空间音频开着时游戏的 5.1.2 交给空间音频渲染、可转头。校验后用 NoMount 路径规则替换，不改系统文件；`config.conf` 的 `ATMOS_GAME`（`0` 不改 / `1` 打开并交给空间音频 / `2` 只打开 / `3` 官方做法，默认）可选，重启生效。
-   - 官方做法（`3`）和一加 11 等原生杜比机一样：5.1.2 由杜比游戏音效（`DAP_game`）在 AudioFlinger 混音时渲染成双声道。模块带上游戏音效和它的 AIDL 外壳（`patch/hook_gdp.c` 补成 8 进 2 出），开机挂上一加 11 的 `libgameextimpl.so`，并把 `libaudioflinger.so` 里“音效类型是 dolby 才用游戏音效”的三处判断改掉。
+8. **游戏杜比全景声（三角洲行动等）**（详见下方 [游戏杜比全景声](#游戏杜比全景声)）（`module/atmosgame.sh`、`patch/hook_gdp.c`）
+   - 三角洲行动等用 Wwise 杜比插件的游戏，要系统能建 5.1.2 播放器才开「杜比全景声」；PJZ110 上被 OPLUS 在 `libwilhelm.so` 里加的检查拦下（音效类型是 `audiox` 就拒绝）。
+   - 默认走**官方做法**（`ATMOS_GAME=3`），和一加 11 等原生杜比机一致：游戏的 5.1.2 由杜比游戏音效 `DAP_game` 在 AudioFlinger 混音时渲染成双声道。模块补齐了游戏音效、它的 AIDL 外壳（补成 8 进 2 出）、一加 11 的 `libgameextimpl.so`，并改掉 AudioFlinger 里“音效类型是 dolby 才用游戏音效”的判断。真机对局实测：方位清楚、0 次欠载。
+   - 也可选交给手机自带空间音频渲染（`1`，可转头）或只打开不渲染（`2`）。全部开机时以原厂文件为底改字节、校验后用 NoMount 规则替换，不改系统文件，不碰游戏进程。
 
 完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -163,15 +164,70 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ---
 
+## 游戏杜比全景声
+
+### 使用
+
+1. 刷入模块后重启（默认 `ATMOS_GAME=3`，不用改）。
+2. 进游戏设置把音效 / 音质里的「杜比全景声」打开（以三角洲行动为例）。
+3. 戴耳机进对局即可；扬声器下同样生效。
+
+| `ATMOS_GAME` | 做法 | 谁来渲染 5.1.2 | 转头 | 改动 |
+|---|---|---|---|---|
+| `0` | 不改 | —（游戏里开不了全景声） | — | 无 |
+| `1` | 交给空间音频 | 手机自带空间音频（OPLUS Spatializer） | 跟着转（需开耳机空间音频） | `libwilhelm.so` 12 字节 |
+| `2` | 只打开 | 系统按固定方式混成双声道 | 不转 | `libwilhelm.so` 8 字节 |
+| `3`（默认） | 官方做法 | 杜比游戏音效 `DAP_game` | 不转（原生杜比机也是如此） | 见下方原理 |
+
+- 改 `config.conf` 后要**重启手机**：游戏进程从 zygote 分出，zygote 开机就加载了 `libwilhelm.so`。
+- 模块「操作」状态页显示 `游戏杜比全景声：设置为…，已生效`；没生效时会附上开机日志里的原因（如系统更新后原厂库变了）。
+- 枪战游戏一般更适合 `3`：声场固定在屏幕方向，转头不会让枪声方位跟着偏。
+
+### 原理
+
+游戏里的杜比插件（`libDolbyAtmosRenderer.so`）用 OpenSL ES 建一个 8 声道、48 kHz、float、5.1.2（`0xC003F`）的播放器，建得出来才开全景声。PJZ110 上有四道关：
+
+| 关卡 | 原因 | 档位 3 的做法 |
+|---|---|---|
+| ① `libwilhelm.so` 的 `checkAtmosGameSupport` | `ro.oplus.audio.effect.type` 含 `audiox`（本机 `audiox_merge`）就拒绝；否则问 `libgameextimpl.so` | `0x21600` 一条 `cbnz` 改成 `b`：跳过 `audiox` 判断，照官方流程交给 `libgameextimpl.so` |
+| ② 本机没有 `libgameextimpl.so` | ColorOS 只给原生杜比机带 | 挂上一加 11（PHB110）的原厂 `/system_ext/lib64/libgameextimpl.so`（接口偏移与本机一致）。它看系统里注册了 `DAP_game` 就说支持，并在混音时建游戏音效 |
+| ③ 系统没有杜比游戏音效 | 只带了普通杜比音效 | 模块带上 `libswgamedap.so`（放成 `/vendor/lib64/soundfx/libswgdp.so`）和它要的 `libspatializerparamstorage.so`，在 `/odm/etc/audio_effects_config.xml` 登记 `gamedap`（uuid `3783c334-…`，type `12ea851f-…`）。PJZ110 的音效 HAL 是 AIDL，所以由杜比音效的 AIDL 外壳 `libswdapaidl.so` 改出一份 `libswgdpaidl.so`（三处同长字符串 + `patch/hook_gdp.c`） |
+| ④ AudioFlinger 不让用游戏音效 | `PlaybackThread` 构造时读 `ro.oplus.audio.effect.type`，等于 `dolby` 才置位（对象 `+0x43fc`） | 不改属性（音频策略、音效中心也在读），把 `libaudioflinger.so` 读这一位的三处 `b.ne` 改成 `nop`（`0x14a464`、`0x14d0cc`、`0x151cbc`） |
+
+**8 进 2 出外壳补丁**（`patch/hook_gdp.c`）：原外壳只会“进几个声道出几个声道”——配置杜比库时输出照抄输入，处理量取输入、输出两边可用量的较小值，5.1.2 进、双声道出时只处理四分之一，音轨卡住。补丁三处：
+
+- `applyConfig`：输入、输出声道直接用 AIDL 给的布局（位定义与老接口一致），杜比库得到 `0xC003F → 0x3`。
+- `EffectImpl::process`：输出可写量按「输入帧大小 / 输出帧大小」换算成输入样本数。
+- `effectProcessImpl`：每次读 N 帧 × 8 声道、写 N 帧 × 2 声道，经栈上缓冲分块转写（只会写到已读过的输入上）；输入输出声道相同时和原来完全一样。
+
+**生效方式**：游戏音效（③）随模块平时加载，没人用时不建；①②④由 `module/atmosgame.sh` 在 post-fs-data（zygote 和 audioserver 启动前）按档位处理——核对原厂 SHA-256，以手机上的原厂文件为底改字节，校验结果后用 NoMount 路径规则替换。任何一样对不上就整档不开，其他功能照常。规则只在内存里，改成 `0` 或停用模块重启即恢复。
+
+### 自检
+
+```bash
+# 状态：atmosgame <设置> <现在>，两个数字相同即生效
+adb shell su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmosgame.sh status'
+# 进对局后应看到：找到 DAP_game、建出游戏音效、5.1.2 进双声道出
+adb logcat -d | grep -E 'isSupportAtmosGame|Atmos Game|GAMEEXT|DlbDapBufferAdapter: configure|DlbGameDap2Process: process'
+# 5.1.2 音轨（000C003F，用途 e=游戏）在混音线程上，Underruns 为 0
+adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
+```
+
+不进游戏也能测：`tests/slprobe/slprobe.c` 按游戏同样的参数建 OpenSL ES 播放器，可在任一声道放提示音（NDK 编译后推到 `/data/local/tmp`，`slprobe [秒数] [声道 0-7]`）。
+
+游戏只在有声音经过全景声通道时才往这条音轨送数据，安静时 AudioFlinger 会报 `playing mute data`，属正常。
+
+---
+
 ## 目录结构
 
 | 目录 / 文件 | 说明 |
 |---|---|
-| `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
-| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、日志存档与 `config.conf` |
+| `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`hook_gdp.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
+| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声（`atmosgame.sh`）、日志存档与 `config.conf` |
 | `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`） |
 | `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
-| `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
+| `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`）、OpenSL ES 5.1.2 探针（`slprobe/`） |
 | `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |
 | `.github/workflows/` | GitHub Actions 持续集成（`ci.yml`）与自动发布（`release.yml`） |
 
@@ -203,6 +259,9 @@ python3 tests/run_java.py
 | `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包（[Releases 下载](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip)） | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
 | `stock/liboplusmediaplayerservice.so` | PJZ110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
 | `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
+| `stock/gamedap/libswgamedap.so` | 杜比游戏音效核心，取自 [hardware_dolby_OP13](https://github.com/Andrea-lyz/hardware_dolby_OP13) `proprietary/vendor/lib64/soundfx/` | `fc13739ce7a61e811d64e7f3c600456605e42e3cebfab64d5a4ab8679cb34302` |
+| `stock/gamedap/libspatializerparamstorage.so` | 同上 `proprietary/vendor/lib64/` | `6b839d1793930fed6da6a36c163be1f0e1b24322105af7ae73526c508c4d9b88` |
+| `stock/gamedap/libgameextimpl.so` | 一加 11（PHB110）原系统 `/system_ext/lib64` 库 | `31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c` |
 
 ```bash
 # 下载科比原模块底包到仓库根目录
@@ -224,10 +283,10 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
 - **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,551 + 188 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
-    - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT
+    - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
     - `ASSETS_REPO` / `ASSETS_TAG`（可选）：覆盖默认私有资产仓库名和 Release 标签
-  - **备选（外部直链）**：也可改为提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`（及可选 `ASSETS_AUTH_HEADER` / `PATCHED_APK_URL`）
+  - **备选（外部直链）**：也可改为提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`（及可选 `ASSETS_AUTH_HEADER` / `PATCHED_APK_URL`）；此方式目前不下载游戏杜比的三个文件，需自行在 `release.yml` 补上，否则 `build.py` 会因缺文件失败
 
 ---
 
@@ -264,7 +323,8 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
    - `/odm/etc/dolby/dax-default.xml`、`/vendor/etc/dolby/`、OPLUS 音效中心包名是否存在。
 4. 文件冲突排查：对比本模块 `files.tsv`（或 `build.py` 产出的目标路径），检查手机 `/system_ext/lib64/`、`/vendor/lib64/`、`/system_ext/priv-app/` 是否已存在同名文件。
 5. 系统播放器库（可选补丁）：检查 `/system_ext/lib64/liboplusmediaplayerservice.so` 与 `/system/lib64/libmediaplayerservice.so` 是否存在并拉取到本仓库 `stock/` 目录，计算 SHA-256。
-6. 空间音频与音频服务格式：只读抓取 `dumpsys media.audio_flinger`、`dumpsys media.audio_policy`（Spatializer 段）、`dumpsys sensorservice`（head_tracker 段）、`dumpsys bluetooth_manager`（`mCodecConfig` 行），并检查当前系统空间音频日志 tag（是否仍为 `OplusSpatEffect_AIDL`）。
+6. 游戏杜比全景声：`ro.oplus.audio.effect.type` 的值；`/system/lib64/libwilhelm.so`、`/system/lib64/libaudioflinger.so` 的 SHA-256（拉取到电脑 `stock/`）；`/system_ext/lib64/libgameextimpl.so` 是否已存在；`dumpsys media.audio_flinger` 里有没有 `DAP_game`。
+7. 空间音频与音频服务格式：只读抓取 `dumpsys media.audio_flinger`、`dumpsys media.audio_policy`（Spatializer 段）、`dumpsys sensorservice`（head_tracker 段）、`dumpsys bluetooth_manager`（`mCodecConfig` 行），并检查当前系统空间音频日志 tag（是否仍为 `OplusSpatEffect_AIDL`）。
 
 【第 2 步：输出适配诊断报告并让我确认】
 基于只读结果，向我汇报：
@@ -274,10 +334,11 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
    - 若当前是 **meta-overlayfs / magic_mount / meta-hybrid / Magisk 等其他元模块**（或我想切换到其他元模块）：说明如何移除/替换 `common.sh` 中的 `nomount_problem`、`customize.sh` 中的 `nm rule list` 校验，以及 `gate.sh` 中如何跳过 `nm rule add` 换接（保留 `early.sh` 只读 bind mount 或按目标元模块机制安全挂载），同时保留 `files.tsv` 到位检查与防变砖回退。
    - 若不是 KernelSU（无 `initrc`）：说明 `initrc/dolby.rc` 服务启动方式的替代方案或限制。
 3. VINTF / `audio_effects_config.xml` 合并方案、系统播放器补丁（定位新偏移或暂安全跳过）、`spat.sh` / `audioinfo` 格式适配项。
+4. 游戏杜比全景声：按 README「移植」各场景里的游戏杜比清单判断能用哪一档、需要重定位哪些偏移；不确定时先让 `ATMOS_GAME` 默认 `0`。
 
 【第 3 步：等我确认后，在本地新建分支完成适配与全量离线测试】
 1. 新建适配分支（如 `port/<model>-sdk<sdk>`），按确认的方案修改 `build.py`、`module/`、`patch/`、`app/` 及对应测试，确保 `module/` 下全部文件为 LF 换行。
-2. 若需重定位 `liboplusmediaplayerservice.so` / `libmediaplayerservice.so`，用 NDK `llvm-objdump` 反汇编精确定位并同步更新 `build.py` 与 `patch/nuplayer.ld`；不确定时先安全跳过，绝不盲猜偏移。
+2. 若需重定位 `libwilhelm.so` / `libaudioflinger.so`（`module/atmosgame.sh`）或 `liboplusmediaplayerservice.so` / `libmediaplayerservice.so`，用 NDK `llvm-objdump` 反汇编精确定位并同步更新 `build.py` 与 `patch/nuplayer.ld`；不确定时先安全跳过，绝不盲猜偏移。
 3. 在电脑上跑通全部离线构建与回归测试并汇报结果：
    - `bash patch/build_hook.sh`（确认 0 重定位、无 `.data`/`.bss`/`.got`、`hook_ac4.bin <= 6720` 字节）
    - `python3 build_app.py` 与 `python3 build.py`
@@ -305,7 +366,11 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 3. **检查空间音频房间模型是否变动**：
    - 对比 `/odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_MUSIC.bin` 的 SHA-256 与 `module/hrir.sh` 的 `STOCK_SHA`。
    - 变了时头部模型会自动保持原厂（不报错）；要继续用预置，先确认文件大小仍为 429,420 字节、`0x10008` 处头部仍为 `(250, 1, 256, 1)`，再用 `sofa2room.py` 以新原厂文件重新生成，更新 `STOCK_SHA` 与各档 `OUT_SHA<n>`（`.hrir` 数据本身不用变）。
-4. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
+4. **检查游戏杜比全景声用到的两个系统库是否变动**（`module/atmosgame.sh`）：
+   - 对比 `/system/lib64/libwilhelm.so` 与 `STOCK_SHA`、`/system/lib64/libaudioflinger.so` 与 `AF_STOCK`。变了时开机日志记 `ATMOS_GAME 3 fail …和适配的版本不同`，游戏全景声不开，其他功能照常。
+   - 要继续用：`libwilhelm.so` 里按字符串 `audiox` / `dirac` 和 `libgameextimpl.so` 找到初始化函数里 `strstr` 之后的 `cbnz`（当前 `0x21600`），改成直接 `b` 到 `dlopen` 那一段；档位 1/2 还要找 `checkAtmosGameSupport` 开头（`0x1e468`）与 `mov w8,#0x8000`（`0x1f0bc`）。`libaudioflinger.so` 里找 `PlaybackThread` 构造中 `property_get` 后与 `"dolby"`（`0x626c6f64` + `y`）比较、`strb` 到某偏移的那段，记下偏移，再找所有 `ldrb` 这个偏移后 `cmp #1; b.ne` 且紧跟 `setParameter(GAMEEXT…)`（`mov w3, #0x4401`）的三处。
+   - 更新 `atmosgame.sh` 的原厂 / 结果校验值和十进制偏移（代码段文件偏移等于地址），并在真机上按 [自检](#自检) 核对。
+5. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
 
 ### 场景二：移植到其他一加 / ColorOS 机型（复用同一套杜比库）
 
@@ -320,7 +385,12 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 3. **空间音频与音频状态日志格式**：
    - `module/spat.sh` 通过监听 `vendor.audio-hal-aidl` 的 `OplusSpatEffect_AIDL` 日志维护 `debug.mio.dolby.spat`（`0/1/2/3`）；若目标系统的 Spatializer 服务或日志格式不同，需同步调整 `spat.sh` 的匹配规则。
    - `app/helper/audioinfo.c` 与 `app/src/org/lunaris/dolby/info/` 解析 `dumpsys media.audio_flinger` / 蓝牙状态，不同 Android 大版本下如格式变动可跑 `python3 tests/test_audioinfo.py` 与 `python3 tests/run_java.py` 回归测试。
-4. **头部追踪可视化页**：
+4. **游戏杜比全景声**：
+   - `ro.oplus.audio.effect.type` 已是 `dolby`（原生杜比机）：系统本来就走官方链路，通常无需本功能，建议默认 `ATMOS_GAME=0`。
+   - 已有 `/system_ext/lib64/libgameextimpl.so`：档位 3 会拒绝覆盖（开机日志 `系统已有 libgameextimpl.so`）；先确认它的接口和一加 11 一致（工厂 `+0x38` getDescriptor、`+0x60` createEffect，效果 `+0x50` command），再决定是否改用系统自带的。
+   - 音效 HAL 若是 HIDL（不是 AIDL），`libswgamedap.so` 可直接登记，无需 `libswgdpaidl.so` 外壳。
+   - 目标机 `/vendor/lib64/libspatializerparamstorage.so` 若已存在，要核对是否与游戏音效要求的版本兼容，不能直接覆盖。
+5. **头部追踪可视化页**：
    - `audioinfo` 的 `spatial` / `headpose` 依赖 `dumpsys media.audio_policy` 的 Spatializer 段与 `dumpsys sensorservice` 的头追传感器格式；`SpatialStatus.parse` 同理，格式变动时一并调整并回归上面两套测试。
    - `SpatialBridge` 通过反射调用 `IAudioService` 的隐藏接口 `registerHeadToSoundstagePoseCallback`、`setSpatializerGlobalTransform`、`recenterHeadTracker`（Android 13 起提供）；找不到时页面自动退回传感器/轮询，只是不能驱动耳机声场。
    - 杜比 App 版本不同时，`build_app.py` 里改 `NavigationKt` / `FloatingNavToolbarKt` 的 smali 补丁（按方法名和指令片段匹配）需要重新核对，每处必须恰好匹配一次，否则构建直接报错退出。
@@ -339,11 +409,12 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
    - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。
 3. **重定位 `libswdapaidl.so` / `libdmshal_dolby.so`**：
    - 同步更新 `patch/hook.ld`、`patch/hook_dms.ld` 与 `patch/patch_libs.py` 中的代码段空白位置、虚表槽位和原函数地址。
+   - 游戏音效外壳同样由 `libswdapaidl.so` 改出：更新 `build.py` 的 `GDP_STR`（三处字符串位置）、`GDP_AT`（同步 `patch/hook_gdp.ld`）、`GDP_CALLS`（`effectProcessImpl` 开头、`applyConfig` 里 `mov w9,#4`、`EffectImpl::process` 里 `lsr x8,x0,#2`）及 `hook_gdp.c` 顶部的结构体偏移（`EFF_CTX`、`CTX_IN_FS`、`CTX_OUT_FS`、`CTX_HANDLE`、`CTX_IN_CH`）和 `hook_cfg` 里 `Parameter::Common` / 栈上配置的偏移。
 4. **移植后必跑验证**：
    - `bash patch/build_hook.sh`：确认每个 `.elf` 满足 `R_AARCH64 == 0`、无 `.data`/`.bss`/`.got`、体积未越界。
    - `python3 patch/run_hook_ac4.py`：在电脑上逐条仿真执行新库的补丁机器码，确保 `失败 0` 且 `没跑到的 []`。
    - `bash tests/simulate.sh`：验证完整打包、校验表与开机保护逻辑。
-   - 真机播放全景声 AC-4 后，检查 `dumpsys media.audio_flinger` 中 `SPATIALIZER` 线程对 A-JOC 的声道掩码为 `0002D63F`（7.1.4 12 声道、不受 `ac4tune` 影响）且 `Underruns = 0`，确认 IMS 可在杜比 App「高级」页实时切换 `AC4_IMS` 与 `AC4_TUNE`（并持久化到 `config.conf`），并在模块“操作”日志中确认服务稳定。
+   - 真机播放全景声 AC-4 后，检查 `dumpsys media.audio_flinger` 中 `SPATIALIZER` 线程对 A-JOC 的声道掩码为 `0002D63F`（7.1.4 12 声道、不受 `ac4tune` 影响）且 `Underruns = 0`，确认 IMS 可在杜比 App「高级」页实时切换 `AC4_IMS` 与 `AC4_TUNE`（并持久化到 `config.conf`），并在模块“操作”日志中确认服务稳定；游戏杜比按 [自检](#自检) 确认 `configure(… inChannelMask = 0xC003F, outChannelMask = 0x3)` 且处理次数随时间实时增长。
 
 ---
 
