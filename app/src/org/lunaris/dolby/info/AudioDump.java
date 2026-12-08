@@ -186,6 +186,21 @@ public final class AudioDump {
         }
     }
 
+    /** 解析 “hrircfg <设置> <生效>”，各是 0~2；不认识就返回 null。 */
+    public static int[] parseHrirCfg(String text) {
+        if (text == null) return null;
+        String[] w = text.trim().split("\\s+");
+        if (w.length < 3 || !w[0].equals("hrircfg")) return null;
+        try {
+            int want = Integer.parseInt(w[1]);
+            int now = Integer.parseInt(w[2]);
+            if (want < 0 || want > 2 || now < 0 || now > 2) return null;
+            return new int[]{want, now};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** 把只是备着、没在解码的 AC4 解码器从名单里去掉。 */
     public static List<String> dropIdleAc4(List<String> names, String ac4Answer) {
         if (!ac4Idle(ac4Answer)) return names;

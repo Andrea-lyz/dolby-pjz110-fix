@@ -27,7 +27,7 @@ jobs:
 
       - name: Check module line endings and shell syntax
         run: |
-          if grep -rn $'\r' module/; then
+          if grep -rn --exclude='*.hrir' $'\r' module/; then
             echo "Found CRLF in module/ (build.py requires LF only)"
             exit 1
           fi

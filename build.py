@@ -207,7 +207,7 @@ def main():
         for f in files:
             p = os.path.join(root, f)
             b = open(p, 'rb').read()
-            assert b'\r' not in b, 'CRLF: ' + p
+            assert b'\r' not in b or p.endswith('.hrir'), 'CRLF: ' + p   # .hrir 是二进制数据
             out[os.path.relpath(p, MOD).replace(os.sep, '/')] = b
     for f in ('install-app.sh', 'sepolicy.rule'):
         out[f] = z.read(f)

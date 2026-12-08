@@ -6,6 +6,8 @@
 //   ac4cfg                                     读取当前 AC4 IMS 与调音设置（ac4cfg <ims> <tune> <mc>）
 //   set_ac4ims <0|1>                           实时切换 debug.mio.dolby.ac4ims 并写入 config.conf
 //   set_ac4tune <0|1|2|3>                      实时切换 debug.mio.dolby.ac4tune 并写入 config.conf
+//   hrircfg                                    空间音频头部模型：设置的档、实际生效的档（hrircfg <设置> <生效>）
+//   set_hrir <0|1|2>                           切换头部模型（模块的 hrir.sh：NoMount 路径规则），成功才写入 config.conf
 //   files <进程>                               该应用和系统播放服务在公共存储里开着的音频文件（只给编号，不给名字）
 //   open <进程> <描述符> <编号>                 把其中一个文件以只读方式交给 App 去认格式
 //   quiet                                      关掉“杜比后台服务”那条通知
@@ -60,6 +62,12 @@
 #endif
 #ifndef SETPROP
 #define SETPROP "/system/bin/setprop"
+#endif
+#ifndef HRIR_SH
+#define HRIR_SH "/data/adb/modules/dolby_pjz110_fix/hrir.sh"
+#endif
+#ifndef SH
+#define SH "/system/bin/sh"
 #endif
 #ifndef MODULE_CONF
 #define MODULE_CONF "/data/adb/modules/dolby_pjz110_fix/config.conf"
@@ -660,6 +668,33 @@ static void ac4cfg(int s) {
     send_text(s, out);
 }
 
+// 头部模型：交给模块的 hrir.sh 做，这里只认固定的参数
+static void hrircfg(int s) {
+    char *argv[] = {SH, HRIR_SH, "status", NULL};
+    size_t len;
+    char *b = run(argv, NULL, &len, 5000);
+    int want, now;
+    char out[32];
+    if (b && sscanf(b, "hrircfg %d %d", &want, &now) == 2 && want >= 0 && want <= 2 && now >= 0 && now <= 2)
+        snprintf(out, sizeof out, "hrircfg %d %d\n", want, now);
+    else
+        snprintf(out, sizeof out, "hrircfg ? ?\n");
+    free(b);
+    send_text(s, out);
+}
+
+static void set_hrir(int s, const char *v) {
+    char *argv[] = {SH, HRIR_SH, (char *)v, NULL};
+    size_t len;
+    char *b = run(argv, NULL, &len, 5000);
+    char want[16];
+    snprintf(want, sizeof want, "HRIR %s ok", v);
+    int ok = b && strstr(b, want);
+    free(b);
+    if (ok) save_conf("HRIR", v);
+    send_text(s, ok ? "ok\n" : "fail\n");
+}
+
 static void serve(int s) {
     struct ucred who;
     socklen_t wl = sizeof who;
@@ -698,7 +733,9 @@ static void serve(int s) {
         prop_set("debug.mio.dolby.ac4tune", q + 12);
         save_conf("AC4_TUNE", q + 12);
         send_text(s, "ok\n");
-    } else if (!strcmp(q, "spatial")) spatial(s);
+    } else if (!strcmp(q, "hrircfg")) hrircfg(s);
+    else if (!strncmp(q, "set_hrir ", 9) && q[9] >= '0' && q[9] <= '2' && !q[10]) set_hrir(s, q + 9);
+    else if (!strcmp(q, "spatial")) spatial(s);
     else if (!strcmp(q, "headpose")) headpose(s);
     else if (!strcmp(q, "spatial_bridge")) spatial_bridge(s);
     else if (!strcmp(q, "quiet")) quiet(s, who.uid);
