@@ -8,7 +8,7 @@
 
 当前版本：`1.4.0`（`versionCode 128`）。原模块作者：科比；修复与增强：Andrea-lyz。
 
-> **免责声明与版权说明**：本仓库 Git 源码树仅包含原创的补丁代码、脚本、测试工具与文档，**不包含**签名私钥及 OEM 系统库；科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
+> **免责声明与版权说明**：本仓库 Git 源码树包含原创的补丁代码、脚本、测试工具与文档，以及 `module/hrir/` 下的第三方头部模型数据（SADIE II：Apache 2.0；FABIAN：CC BY-NC-SA 4.0，仅限非商业使用，详见 [`module/hrir/NOTICE.txt`](module/hrir/NOTICE.txt)）；**不包含**签名私钥、OEM 系统库及 OPLUS 原厂空间音频数据（头部模型在手机上以原厂文件为底拼接）。科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
 ---
 
@@ -40,7 +40,7 @@
    - Root 原生桥（由 `audioinfo` 按需拉起）注册系统 `HeadToSoundStage` 姿态回调，60Hz 直读真实姿态；「归中校准」同步调用系统 `recenterHeadTracker()`；支持「三轴双向主动校准」（左右摇头 / 上下点头 / 左右歪头 + Kabsch 最小二乘求解，按耳机保存）消除 TWS 耳机入耳倾角导致的歪斜串轴。
    - 「同步驱动耳机听感」：手动拖拽、自动演示或点击声道胶囊锁定方位时，通过 `setSpatializerGlobalTransform` 实时转动耳机里的真实声场；离开页面、退后台或进程退出时自动清零复原。
    - 用法、数据链路与实现细节见下方 [头部追踪 3D 可视化页](#头部追踪-3d-可视化页)。
-7. **耳机空间音频换用 SADIE II / FABIAN 头部模型**（`module/hrir.sh`、`tools/spatializer/sofa2room.py`、`HrirRow.java`）
+7. **耳机空间音频换用 SADIE II / FABIAN 头部模型**（详见下方 [耳机空间音频头部模型](#耳机空间音频头部模型)）（`module/hrir.sh`、`tools/spatializer/sofa2room.py`、`HrirRow.java`）
    - 把手机自带空间音频房间模型里的直达声 HRIR（250 个方向）换成 [SADIE II](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0，doi:10.3390/app8112029）的 KU100（D1）、KEMAR（D2），或 TU Berlin 的 [FABIAN](https://doi.org/10.14279/depositonce-5718)（CC BY-NC-SA 4.0，仅限非商业使用）实测数据，早期反射与混响仍是原厂；默认 D2，转头时声像变化更平滑（相邻 5° 频谱跳变中位数由 3.17 dB 降到 1.32 dB）。
    - 仓库只含上述数据（出处与许可见 `module/hrir/NOTICE.txt`），手机上以原厂文件为底拼接并校验；通过 NoMount 路径规则生效，不改系统文件、不挂载。`config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2 / `3` FABIAN）或杜比 App「高级」页切换，**换完断开再连上耳机生效**。
 
@@ -111,12 +111,59 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 
 ---
 
+## 耳机空间音频头部模型
+
+手机自带的耳机空间音频（OPLUS Spatializer，`libOplusSpatializerAidl_DKY.so` + `liboplus_audiox.so`）把多声道渲染成双耳声时，直达声用的头部模型（HRIR）来自 `/odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_{MUSIC,MOVIE}.bin`。1.4.0 起可以把它换成公开的实测人工头数据。
+
+### 四档预置
+
+| `HRIR` | App 按钮 | 数据 | 特点 | 水平面相邻 5° 频谱跳变（中位） | 许可 |
+|---|---|---|---|---|---|
+| `0` | 原厂 | 手机自带 | 高频偏暗（16 kHz 约 −6 dB），转头时音色一格一格地跳 | 3.17 dB | — |
+| `1` | KU100 | SADIE II D1（Neumann KU100） | 录音棚人工头，无躯干；音色自然，前后分得清 | 1.83 dB | Apache 2.0 |
+| `2`（默认） | KEMAR | SADIE II D2（KEMAR） | 成年人平均体型，带躯干，最通用；转头最平滑 | 1.32 dB | Apache 2.0 |
+| `3` | FABIAN | TU Berlin FABIAN（头正对躯干） | 真人头型取模，带躯干；上下方向感更像真人，8 kHz 附近稍暗 | 1.95 dB | CC BY-NC-SA 4.0（仅限非商业） |
+
+真机试听（PJZ110 · 蓝牙耳机）：静听时几档差别很小；差别主要在**转头**——相邻方向衔接越顺，声像越"钉"在原位。
+
+### 使用
+
+- 杜比 App →「高级」→「空间音频头部模型」点选即可，或改 `config.conf` 的 `HRIR`（`0`–`3`，升级模块时保留）。
+- **换完要断开再连上耳机**：空间音频只在耳机连上、音效新建时读一次这个文件，只开关空间音频不一定会重读。
+- 模块「操作」状态页会显示当前生效的头部模型；设置和实际不同时会提示。
+- 重启手机后由 `service.sh` 按设置重新生效；停用或卸载模块即回到原厂。
+
+### 原理
+
+- **只换直达声 HRIR**：房间模型文件（429,420 字节，int16，无校验）里依次是早期反射 BRIR（16×2×1024）、左右耳直达声 HRIR（各 250 方向 × 256 点，`0x10010` 起共 256,008 字节）、左右附加延迟、球面快速查表（12,602 个格点 × 三角形 + 3 个权重）和三角剖分。只替换 HRIR 那一段，早期反射、混响、查表全部保持原厂。
+- **250 个方向**由查表反推：规整经纬网，0° 圈 72 个（每 5°）、±15° 各 36、±30° 各 24、±45° 各 12、±60° 各 10、±75° 各 6、两极各 1；方位以左为正、仰角以上为正（已用左右耳时间差和频谱核对，并以"左右耳 HRIR 对调后 5.1 测试音整体左右对调"真机证实文件确实被使用）。
+- **转换**（`tools/spatializer/sofa2room.py`）：每个方向取 SOFA 里同方向实测；没有正好同方向的，取最近 3 个测量点按角距离反比加权（FABIAN 最远差 1°）。可先卷积扩散场均衡滤波器，非 48 kHz 的重采样到 48 kHz；再整体平移让直达声起点对齐原厂、按 200 Hz–1 kHz 能量对齐原厂电平。SADIE II 直接用其已扩散场均衡的 48 kHz 256 点版本；FABIAN 先卷积库内 `FABIAN_CTF_measured_inverted_smoothed`。
+- **不放原厂数据、不改系统文件**：仓库和模块只带第三方 HRIR 段（`module/hrir/*.hrir`）。`module/hrir.sh` 在手机上以原厂房间模型为底拼出完整文件，拼前核对原厂 SHA-256、拼后核对结果 SHA-256（与试听版逐字节一致），原厂文件变了（如系统更新）就不替换；再用 NoMount 路径规则（`nm rule add`）把两个路径指向拼好的文件，不挂载、规则只在内存里。
+- App 经 `audioinfo` 的固定命令 `hrircfg`、`set_hrir <0|1|2|3>`（仅认杜比 App UID）调 `hrir.sh`，成功才写入 `config.conf`。
+
+### 换成自己的 SOFA 头部模型
+
+```bash
+pip install numpy h5py scipy
+# 原厂房间模型从手机取（exec-out 不转换换行，二进制安全）。先在 App 里切到「原厂」，
+# 否则读到的是路径规则指向的预置文件；取完核对 SHA-256 应等于 hrir.sh 的 STOCK_SHA：
+adb exec-out su -c 'cat /odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_MUSIC.bin' > stock_room.bin
+python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩散场均衡滤波器.sofa]
+```
+
+- 要求 SOFA 为 `SimpleFreeFieldHRIR`、球坐标（方位以左为正）；最好已做扩散场均衡，否则传入均衡滤波器。
+- 试听：把 `out.bin` 放到 `/dev` 下（tmpfs，读过会更新访问时间，便于确认音效确实重读了），`chcon u:object_r:vendor_configs_file:s0`，再 `nm rule add` 两个路径指向它，断开重连耳机；`stat` 看访问时间即可确认被读取。
+- 做成预置：取 `out.bin` 的 `0x10010` 起 256,008 字节存为 `module/hrir/<名>.hrir`，在 `hrir.sh` 里加一档（`OUT_SHA<n>` / `SRC<n>`），并同步 `audioinfo.c`、`AudioDump.parseHrirCfg`、`HrirRow.java` 与 `config.conf`。
+- `tools/spatializer/hp_bin.py` 可读写同目录的 `HP_*.bin` 参数表（输入增益、早期反射 / 混响湿声、7.1.4 虚拟音箱方位等），目前未在模块里使用。
+
+---
+
 ## 目录结构
 
 | 目录 / 文件 | 说明 |
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
-| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/`）、日志存档与 `config.conf` |
+| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、日志存档与 `config.conf` |
 | `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`） |
 | `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
 | `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
@@ -250,7 +297,10 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
    - 从新系统提取 `/system_ext/lib64/liboplusmediaplayerservice.so` 与 `/system/lib64/libmediaplayerservice.so` 放入 `stock/`。
    - 若 SHA-256 变化，用 `llvm-objdump` 重新定位 `build.py` 中的 `PLAYER_FIX`（2 处 `cbz` 跳转）以及 `NUPLAYER_AT`（同步 `patch/nuplayer.ld`）和 `NUPLAYER_CALL`（`ldrb w8, [x27, #0x241]`），更新 `PLAYER_SHA` / `NUPLAYER_SHA`。
    - 注：若暂未适配这两个库，模块安装与开机时会自动跳过系统播放器补丁，不影响杜比音效与 AC-4 7.1.4 解码。
-3. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
+3. **检查空间音频房间模型是否变动**：
+   - 对比 `/odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_MUSIC.bin` 的 SHA-256 与 `module/hrir.sh` 的 `STOCK_SHA`。
+   - 变了时头部模型会自动保持原厂（不报错）；要继续用预置，先确认文件大小仍为 429,420 字节、`0x10008` 处头部仍为 `(250, 1, 256, 1)`，再用 `sofa2room.py` 以新原厂文件重新生成，更新 `STOCK_SHA` 与各档 `OUT_SHA<n>`（`.hrir` 数据本身不用变）。
+4. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
 
 ### 场景二：移植到其他一加 / ColorOS 机型（复用同一套杜比库）
 
@@ -296,3 +346,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 
 - 科比：原「一加13官方c17103杜比全景+解码器」KSU 模块
 - [hardware_dolby_OP13](https://github.com/Andrea-lyz/hardware_dolby_OP13) / LunarisDolby 上游参考
+- [SADIE II Database](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0）：KU100、KEMAR 头部模型。C. Armstrong, L. Thresh, D. Murphy, G. Kearney, "A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database", *Applied Sciences* 8(11), 2029, 2018. [doi:10.3390/app8112029](https://doi.org/10.3390/app8112029)
+- [The FABIAN head-related transfer function data base](https://doi.org/10.14279/depositonce-5718)（TU Berlin，CC BY-NC-SA 4.0）：FABIAN 头部模型。F. Brinkmann, A. Lindau, S. Weinzierl 等，2017。本仓库 `module/hrir/fabian.hrir` 为其改编，同样以 CC BY-NC-SA 4.0 提供，仅限非商业使用
+- [SOFA（AES69）](https://www.sofaconventions.org/) 空间声学数据格式
+
