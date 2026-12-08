@@ -59,7 +59,7 @@ elif [ "$(getprop debug.mio.dolby.ac4mc)" = 12 ]; then
 elif [ "$(getprop debug.mio.dolby.ac4mc)" = 6 ]; then echo 'AC4：耳机空间音频开着时输出 5.1'
 else echo 'AC4：本次开机没打开多声道（模块本次没生效，或开机脚本还没跑）'; fi
 set -- $(/system/bin/sh "$M/hrir.sh" status 2>/dev/null)
-case "$3" in 1) h='SADIE II D1（KU100）' ;; 2) h='SADIE II D2（KEMAR）' ;; *) h='原厂' ;; esac
+case "$3" in 1) h='SADIE II D1（KU100）' ;; 2) h='SADIE II D2（KEMAR）' ;; 3) h='FABIAN' ;; *) h='原厂' ;; esac
 if [ "$2" = "$3" ]; then echo "头部模型：$h"; else echo "头部模型：现在是$h，和设置（$2）不同，重启或在杜比 App 里再选一次"; fi
 if [ "$(conf AUDIO_INFO)" = 0 ]; then echo '音频信息：设置为不提供'
 elif [ "$(getprop init.svc.mio-dolby-info)" = running ]; then echo '音频信息：后台小程序正常'

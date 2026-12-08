@@ -248,7 +248,8 @@ public class AudioInfoTest {
         eq("ac4cfg 正常：IMS=0 TUNE=2 MC=1", java.util.Arrays.toString(AudioDump.parseAc4Cfg("ac4cfg 0 2 1\n")), "[0, 2, 1]");
         eq("ac4cfg 正常：IMS=1 TUNE=3 MC=0", java.util.Arrays.toString(AudioDump.parseAc4Cfg("ac4cfg 1 3 0")), "[1, 3, 0]");
         eq("hrircfg 正常：设置 2、生效 0", java.util.Arrays.toString(AudioDump.parseHrirCfg("hrircfg 2 0\n")), "[2, 0]");
-        eq("hrircfg 越界/非法/后台不知道：返回 null", AudioDump.parseHrirCfg("hrircfg 3 0") == null && AudioDump.parseHrirCfg("hrircfg ? ?") == null && AudioDump.parseHrirCfg("ac4cfg 0 2 1") == null && AudioDump.parseHrirCfg(null) == null, true);
+        eq("hrircfg 正常：FABIAN（3）", java.util.Arrays.toString(AudioDump.parseHrirCfg("hrircfg 3 3")), "[3, 3]");
+        eq("hrircfg 越界/非法/后台不知道：返回 null", AudioDump.parseHrirCfg("hrircfg 4 0") == null && AudioDump.parseHrirCfg("hrircfg ? ?") == null && AudioDump.parseHrirCfg("ac4cfg 0 2 1") == null && AudioDump.parseHrirCfg(null) == null, true);
         eq("ac4cfg 越界/非法：返回 null", AudioDump.parseAc4Cfg("ac4cfg 2 2 1") == null && AudioDump.parseAc4Cfg("ac4cfg 0 4 1") == null && AudioDump.parseAc4Cfg("") == null, true);
         // 11b. 展开的通知最多 10 行（真机截图量出每行约 18 个汉字宽）：各种长的情况都不能超
         String[] devs = {"OPPO Enco X3", "手机扬声器", "Sony WH-1000XM5 Headphones"};

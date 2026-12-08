@@ -151,8 +151,9 @@ try:
     ok('hrircfg：读设置和生效的档', ask('hrircfg')[0] == b'hrircfg 2 2\n')
     ok('set_hrir 0：脚本成功才写 config.conf', ask('set_hrir 0')[0] == b'ok\n' and ask('hrircfg')[0] == b'hrircfg 0 0\n' and 'HRIR=0\n' in open(cfile).read() and '# keep comment\n' in open(cfile).read())
     ok('set_hrir 1：脚本失败就回 fail，不改 config.conf', ask('set_hrir 1')[0] == b'fail\n' and 'HRIR=0\n' in open(cfile).read())
+    ok('set_hrir 3：FABIAN', ask('set_hrir 3')[0] == b'ok\n' and ask('hrircfg')[0] == b'hrircfg 3 3\n' and 'HRIR=3\n' in open(cfile).read())
     ok('set_hrir 2：切回默认', ask('set_hrir 2')[0] == b'ok\n' and 'HRIR=2\n' in open(cfile).read())
-    for badq in ('set_hrir 3', 'set_hrir -1', 'set_hrir 2;id', 'set_hrir', 'set_hrir 22'):
+    for badq in ('set_hrir 4', 'set_hrir -1', 'set_hrir 2;id', 'set_hrir', 'set_hrir 22'):
         ok('乱设“%s”：拒绝执行' % badq, ask(badq)[0] == b'')
     ok('蓝牙：只要编码那一行，前面夹着空字符也读得到', ask('bluetooth')[0] == b'mCodecConfig: {codecName:LDAC}\n')
     sp = ask('spatial')[0].decode(); ok('空间音频：提取 Spatializer 头与自动回正信息，不带日志', 'Desired: WORLD_RELATIVE' in sp and 'secret' not in sp and 'autoRecenterWindowDuration: 6000' in sp and 'LastRecenterHead: 12-06 13:30:12.780' in sp)
