@@ -6,7 +6,7 @@
 
 面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
 
-当前版本：`1.3.3`（`versionCode 127`）。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.4.0`（`versionCode 128`）。原模块作者：科比；修复与增强：Andrea-lyz。
 
 > **免责声明与版权说明**：本仓库 Git 源码树仅包含原创的补丁代码、脚本、测试工具与文档，**不包含**签名私钥及 OEM 系统库；科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
@@ -40,6 +40,9 @@
    - Root 原生桥（由 `audioinfo` 按需拉起）注册系统 `HeadToSoundStage` 姿态回调，60Hz 直读真实姿态；「归中校准」同步调用系统 `recenterHeadTracker()`；支持「三轴双向主动校准」（左右摇头 / 上下点头 / 左右歪头 + Kabsch 最小二乘求解，按耳机保存）消除 TWS 耳机入耳倾角导致的歪斜串轴。
    - 「同步驱动耳机听感」：手动拖拽、自动演示或点击声道胶囊锁定方位时，通过 `setSpatializerGlobalTransform` 实时转动耳机里的真实声场；离开页面、退后台或进程退出时自动清零复原。
    - 用法、数据链路与实现细节见下方 [头部追踪 3D 可视化页](#头部追踪-3d-可视化页)。
+7. **耳机空间音频换用 SADIE II 头部模型**（`module/hrir.sh`、`tools/spatializer/sofa2room.py`、`HrirRow.java`）
+   - 把手机自带空间音频房间模型里的直达声 HRIR（250 个方向）换成 [SADIE II](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0，doi:10.3390/app8112029）的 KU100（D1）或 KEMAR（D2）实测数据，早期反射与混响仍是原厂；默认 D2，转头时声像变化更平滑（相邻 5° 频谱跳变中位数由 3.17 dB 降到 1.32 dB）。
+   - 仓库只含 SADIE 数据，手机上以原厂文件为底拼接并校验；通过 NoMount 路径规则生效，不改系统文件、不挂载。`config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2）或杜比 App「高级」页切换，**换完断开再连上耳机生效**。
 
 完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -113,8 +116,9 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 | 目录 / 文件 | 说明 |
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
-| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、日志存档与 `config.conf` |
-| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知与 AC4 IMS 实时设置卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`） |
+| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/`）、日志存档与 `config.conf` |
+| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`） |
+| `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
 | `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
 | `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |
 | `.github/workflows/` | GitHub Actions 持续集成（`ci.yml`）与自动发布（`release.yml`） |
@@ -154,7 +158,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
   https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip
 
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
-python3 build.py              # 生成 dist/dolby_pjz110_fix-1.3.3.zip
+python3 build.py              # 生成 dist/dolby_pjz110_fix-1.4.0.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1551 项，100% 指令覆盖）
 bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 项）
 ```
@@ -163,7 +167,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 
 ## 使用 GitHub Actions 自动发布 Release
 
-推送 `v*` 标签（如 `git tag v1.3.3 && git push origin v1.3.3`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
+推送 `v*` 标签（如 `git tag v1.4.0 && git push origin v1.4.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
 - **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,551 + 188 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：

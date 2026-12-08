@@ -67,6 +67,8 @@ for k in FREEZE_OPLUS FIX_AC3 FIX_SPAT AC4_MC AC4_IMS AUDIO_INFO SAVE_LOG; do
 done
 old=$(sed -n 's/^AC4_TUNE=\([0-3]\).*/\1/p' "/data/adb/modules/$ID/config.conf" 2>/dev/null | tail -n 1)
 [ -z "$old" ] || sed -i "s/^AC4_TUNE=.*/AC4_TUNE=$old/" "$MODPATH/config.conf"
+old=$(sed -n 's/^HRIR=\([0-2]\).*/\1/p' "/data/adb/modules/$ID/config.conf" 2>/dev/null | tail -n 1)
+[ -z "$old" ] || sed -i "s/^HRIR=.*/HRIR=$old/" "$MODPATH/config.conf"
 
 # 默认不加载；开机检查通过后由 post-fs-data.sh 打开
 touch "$MODPATH/skip_mount"
@@ -89,6 +91,7 @@ if [ "$(sha /system/lib64/libmediaplayerservice.so)" = "$NUPLAYER_STOCK" ]; then
 else
     ui_print '- 系统播放器和适配的版本不同，空间音频不给 12 声道，其他功能照常'
 fi
+ui_print '- 耳机空间音频默认用 SADIE II D2 头部模型，转头更平滑；可在杜比 App → 高级里换回原厂'
 ui_print '- 想在通知栏看当前音频信息：杜比 App → 高级 → 打开“通知显示音频信息”'
 ui_print "- 出错时自动存档到 $LOGS，可在 config.conf 里关"
 ui_print '- 默认不停用 OPLUS 音效中心，可在 config.conf 里改'

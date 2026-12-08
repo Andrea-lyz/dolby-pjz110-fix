@@ -272,7 +272,7 @@ public final class Ac4SettingsRow {
         return Unit.INSTANCE;
     });
 
-    private static int readColor(ColorScheme cs, String methodName, int fallback) {
+    static int readColor(ColorScheme cs, String methodName, int fallback) {
         if (cs == null) return fallback;
         try {
             Method m = colorMethods.get(methodName);
