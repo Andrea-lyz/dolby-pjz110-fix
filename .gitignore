@@ -30,3 +30,6 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# OpenSL ES probe build output
+tests/slprobe/slprobe
