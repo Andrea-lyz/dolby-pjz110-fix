@@ -31,7 +31,9 @@
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
-   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态及当前音效场景）；区分 AC4 IMS 与 AC4 A-JOC（读文件头 `dac4`，A-JOC 显示对象数；读不到文件时按解码器第一帧 `objects` 判断标 IMS；`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`）；只认真在解码的 AC4 解码器、真在用系统播放器的应用，不再显示备着的解码器或别的应用暂停着的歌。
+   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态及当前音效场景）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
+   - 子类型只在证据确凿时报：AC4 IMS 限 dac4 里 v2 + 带编号 + 立体声 + 预虚拟化（常配同编号 v1 立体声兜底），AC4 A-JOC 取 `b_ajoc` 且对象数全篇无矛盾才报数，E-AC3 JOC 由 dec3 扩展标记或原生编号 `0x0a000001` 认定；按 ISO-BMFF 结构走进 `stsd` 的 `ac-4`/`ec-3` 条目读配置，结构截断、版本混杂、条目歧义或加密（`enca`）一律回落通用 AC4/E-AC3，通用杜比解码器只按证据加细、具体子格式绝不降级。`ac4` 探测只是“备着没解码”的消极证据，证明不了谁在解码，`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`。
+   - 参考：[audio-hal-enums.h](https://android.googlesource.com/platform/system/media/+/refs/heads/main/audio/include/system/audio-hal-enums.h)、[ResourceManagerService.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/services/mediaresourcemanager/ResourceManagerService.cpp)、[AC4Parser.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/media/module/extractors/mp4/AC4Parser.cpp)、[Dolby AC-4 IMS](https://ott.dolby.com/OnDelKits/AC-4/Dolby_AC-4_Online_Delivery_Kit_1.5/Documentation/Specs/AC4_DASH/help_files/topics/ac4_dash_c_signal_IMS.html)、[DDP Atmos ISOBMFF](https://ott.dolby.com/OnDelKits/DDP/Dolby_Digital_Plus_Online_Delivery_Kit_v1.5/Documentation/Playback/SDM/help_files/topics/c_id_ddp_atmos_isobmff_2.html)。
    - **高级页新增「AC4 全景声（IMS）」实时设置卡片**（`Ac4SettingsRow.java`）：提供「IMS 交给空间音频」开关（默认关，切歌生效）与「IMS 调音」4 档分段切换（关闭 / `1 清澈` / `2 杜比` / `3 浓郁`，默认 `2`，播放中约 0.5 秒实时生效）；经 `audioinfo` 新增的固定命令 `ac4cfg`、`set_ac4ims <0|1>`、`set_ac4tune <0|1|2|3>`（仅认杜比 App UID）即时 `setprop` 并原子持久化到 `config.conf`。
    - 按应用切换音效改看正在播放的应用：切到后台继续放不再退回默认；停止播放后回到可设置的「默认音效」。
    - 修复主页音效轮播上下滑动时把音效改回“动态”；均衡器曲线改为长按控制点后拖动，避免滚动时误触。
@@ -91,7 +93,7 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 ```
 
 - **实时姿态**：优先走上面的原生桥，约 60Hz，和耳机里听到的声场同一份数据。桥不可用时依次退回：App 直接注册 `TYPE_HEAD_TRACKER` 传感器 → 通过 `audioinfo headpose` 轮询 `dumpsys sensorservice`。
-- **状态**：`audioinfo spatial` 摘取 `dumpsys media.audio_policy` 的 Spatializer 段（级别、头追期望/实际模式、自动回正阈值、最近一次系统回正），用来决定底栏是否显示“追踪”，并让画面跟着系统自动回正；声道格式与编码复用“音频信息”通知的 `flinger` / `codecs` 解析，每 2 秒刷新；AC4 用 `audioinfo ac4` 去掉只是备着、不在解码的解码器（结果缓存，最多 6 秒问一次）。
+- **状态**：`audioinfo spatial` 摘取 `dumpsys media.audio_policy` 的 Spatializer 段（级别、头追期望/实际模式、自动回正阈值、最近一次系统回正），用来决定底栏是否显示“追踪”，并让画面跟着系统自动回正；声道格式与编码和“音频信息”通知走同一条合成路径（`PlaybackReader`，每 2 秒一轮、单线程上轮完了才排下一轮，页面切走即作废旧结果）；AC4 用 `audioinfo ac4` 去掉只是备着、不在解码的解码器（按当前播放特征缓存，约 2 秒一轮内不重复问）。
 - **耗电**：只有这一页可见且 App 在前台时才拉起原生桥、注册传感器和轮询；切走、退后台立即全部停掉。
 - **声场复原**：`spatial_bridge` 是 `audioinfo` 里唯一会改动系统声场的命令。关开关、离开页面、退后台、连接断开、桥进程收到 SIGTERM 或退出时，都会把 `GlobalTransform` 清零并注销回调；桥重连后自动补回当前锁定/模拟的角度。
 - **坐标系**：系统头追按 AOSP libheadtracking 约定（+X 前、+Y 左、+Z 上），画面世界系为 +X 右耳、+Y 头顶、-Z 正前；两者互转在 `QuatMath.fromHeadTrackerVec` / `toHeadTrackerVec`，由 `tests/java/HeadTrackTest.java` 覆盖（含“锁定后被锁声道正对鼻尖”“推给系统的变换往返一致”）。
