@@ -65,6 +65,9 @@ jobs:
           "$NDK_BIN/clang" --target=aarch64-linux-android35 -O2 -Wall -Wextra -Werror \
             -fPIE -pie -fstack-protector-strong -Wl,--build-id=none -s \
             -o app/out/audioinfo app/helper/audioinfo.c
+          "$NDK_BIN/clang" --target=aarch64-linux-android35 -O2 -Wall -Wextra -Werror \
+            -fPIE -pie -fstack-protector-strong -Wl,--build-id=none -s \
+            -o app/out/atmosprobe app/helper/atmosprobe.c -lOpenSLES
           bash tests/ac4core/build.sh
 
       - name: Run host C & helper unit tests
