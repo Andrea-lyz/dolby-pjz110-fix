@@ -89,7 +89,7 @@ PATCHED = {  # 打完补丁后应有的校验值，见 patch/patch_libs.py
 # 用 build_app.py 生成的版本（加了“通知显示音频信息”），签名是 app/sign 里的。
 APP = os.path.join(HERE, 'app', 'out')
 APK_OLD, APK_NEW = 'system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk', 'system/system_ext/priv-app/LunarisDolby.apk'
-HELPER = ('audioinfo', 'quiet.dex')
+HELPER = ('audioinfo', 'atmosprobe', 'quiet.dex')
 LIBDIR_OLD, LIBDIR_NEW = 'system/system_ext/lib64/dolbyaidl/', 'system/system_ext/lib64/'
 VENDOR_DAX, ODM_DAX = 'system/vendor/etc/dolby/dax-default.xml', 'system/odm/etc/dolby/dax-default.xml'
 RUNPATH_OLD, RUNPATH_NEW = b'$ORIGIN/../../lib64/dolbyaidl', b'$ORIGIN/../../lib64'
@@ -346,7 +346,7 @@ def main():
         for name in sorted(out):
             i = zipfile.ZipInfo(name, (2026, 12, 2, 0, 0, 0))
             i.create_system = 3
-            i.external_attr = (0o100755 if name.endswith('.sh') or '/bin/hw/' in name or name == 'audioinfo' else 0o100644) << 16
+            i.external_attr = (0o100755 if name.endswith('.sh') or '/bin/hw/' in name or name in ('audioinfo', 'atmosprobe') else 0o100644) << 16
             i.compress_type = zipfile.ZIP_DEFLATED
             w.writestr(i, out[name])
     print(dst); print('文件', len(rows), '条，压缩包', os.path.getsize(dst), '字节，sha256', sha(open(dst, 'rb').read()))

@@ -91,6 +91,8 @@ if [ "$(conf FREEZE_OPLUS)" = 1 ]; then
 else
     /system/bin/sh "$M/oplus-center.sh" restore
 fi
+# 游戏杜比全景声自检：不开游戏，按游戏的参数放 3 秒静音 5.1.2，看链路通不通（见 atmoscheck.sh）
+[ "$(conf_tune ATMOS_GAME)" = 0 ] || /system/bin/sh "$M/atmoscheck.sh" | tail -n 1
 
 # 杜比 App 只在确认稳定后安装；原来不在 /data/app 才记为由本模块安装
 pkg_path() { "$BB" timeout -s TERM -k 1 5 pm path --user 0 "$1" </dev/null 2>/dev/null | sed -n 's/^package://p' | head -n 1; }

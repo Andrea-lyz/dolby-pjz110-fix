@@ -75,6 +75,9 @@ jobs:
           "$NDK_BIN/clang" --target=aarch64-linux-android35 -O2 -Wall -Wextra -Werror \
             -fPIE -pie -fstack-protector-strong -Wl,--build-id=none -s \
             -o app/out/audioinfo app/helper/audioinfo.c
+          "$NDK_BIN/clang" --target=aarch64-linux-android35 -O2 -Wall -Wextra -Werror \
+            -fPIE -pie -fstack-protector-strong -Wl,--build-id=none -s \
+            -o app/out/atmosprobe app/helper/atmosprobe.c -lOpenSLES
 
           gcc -O2 -o /tmp/test_hook patch/test_hook.c && /tmp/test_hook | grep -qx "合计：失败 0"
           gcc -O2 -o /tmp/test_hook_dms patch/test_hook_dms.c && /tmp/test_hook_dms | grep -qx "合计：失败 0"
@@ -179,6 +182,7 @@ jobs:
             patch/out/hook_gdp.bin \
             patch/out/nuplayer.bin \
             app/out/audioinfo \
+            app/out/atmosprobe \
             module/
           (cd release_assets && sha256sum * > SHA256SUMS.txt)
           cat release_assets/SHA256SUMS.txt

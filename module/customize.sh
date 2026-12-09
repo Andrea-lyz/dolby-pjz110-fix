@@ -39,7 +39,7 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 while IFS="$tab" read -r source mode label; do
     set_perm "$MODPATH/$source" 0 0 "$mode" "$label"
 done < "$MODPATH/labels.tsv"
-for f in "$MODPATH"/*.sh "$MODPATH"/early/*.sh "$MODPATH/audioinfo"; do set_perm "$f" 0 0 0755; done
+for f in "$MODPATH"/*.sh "$MODPATH"/early/*.sh "$MODPATH/audioinfo" "$MODPATH/atmosprobe"; do set_perm "$f" 0 0 0755; done
 
 P=$(pick_preinit_dir)
 [ ! -L "$P" ] || abort '早期目录是链接，已停止'

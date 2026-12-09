@@ -226,6 +226,22 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ### 自检
 
+**开机自检（不用开游戏）**：开机确认稳定后，模块自动跑一次 `module/atmoscheck.sh`。它用模块自带的探针 `atmosprobe`（`app/helper/atmosprobe.c`），按游戏杜比插件同样的参数建一个 5.1.2 播放器，放 3 秒静音（不抢音频焦点），再看这段时间的系统日志，逐关判断。结论显示在模块「操作」页的「游戏杜比自检」一行，探针输出和相关日志附在下面「—— 游戏杜比自检」一节：
+
+| 结论 | 卡在哪 | 常见原因 |
+|---|---|---|
+| 通过：游戏能开全景声，5.1.2 由杜比游戏音效渲染成双声道 | — | 系统这边全通；游戏仍开不了时，查游戏版本 / 是否冷启动 |
+| 没通过：开机时没换上系统库 | 开机替换 | 系统更新后原厂库变了，附 `post-fs-data` 日志原因 |
+| 没通过：游戏会被拒——系统里找不到杜比游戏音效（DAP_game） | ②③ | 音效配置被别的音频模块覆盖，或游戏音效库没加载 |
+| 没通过：游戏会被拒——系统建不出 5.1.2 播放器 | ① | `libwilhelm` 检查没放行 |
+| 没通过：5.1.2 音轨卡住 | 外壳 / 混音 | 3 秒应放约 300 个缓冲 |
+| 没通过：AudioFlinger 没交给杜比游戏音效 | ④ | `libaudioflinger` 判断没改上 |
+| 没通过：杜比游戏音效没按 5.1.2 进、双声道出建起来 | ③ 外壳 | 外壳补丁不对 |
+
+想手动再跑一次：`su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmoscheck.sh'`。
+
+**手动排查**：
+
 ```bash
 # 状态：atmosgame <设置> <现在>，两个数字相同即生效
 adb shell su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmosgame.sh status'
@@ -235,7 +251,7 @@ adb logcat -d | grep -E 'isSupportAtmosGame|Atmos Game|GAMEEXT|DlbDapBufferAdapt
 adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 ```
 
-不进游戏也能测：`tests/slprobe/slprobe.c` 按游戏同样的参数建 OpenSL ES 播放器，可在任一声道放提示音（NDK 编译后推到 `/data/local/tmp`，`slprobe [秒数] [声道 0-7]`）。
+想听声音：`tests/slprobe/slprobe.c` 按游戏同样的参数建 OpenSL ES 播放器，可在任一声道放提示音（NDK 编译后推到 `/data/local/tmp`，`slprobe [秒数] [声道 0-7]`）。
 
 游戏只在有声音经过全景声通道时才往这条音轨送数据，安静时 AudioFlinger 会报 `playing mute data`，属正常。
 
@@ -246,8 +262,8 @@ adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 | 目录 / 文件 | 说明 |
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`hook_gdp.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
-| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声（`atmosgame.sh`）、日志存档与 `config.conf` |
-| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`） |
+| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声与开机自检（`atmosgame.sh`、`atmoscheck.sh`）、日志存档与 `config.conf` |
+| `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`、游戏杜比自检探针 `app/helper/atmosprobe.c`） |
 | `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
 | `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`）、OpenSL ES 5.1.2 探针（`slprobe/`） |
 | `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |

@@ -1,5 +1,5 @@
 """在原模块自带的杜比 App 上加“通知显示音频信息”，重新打包签名。
-输出在 app/out：LunarisDolby.apk（App）、audioinfo（读系统音频状态的后台小程序）、quiet.dex（关掉“杜比后台服务”通知）。
+输出在 app/out：LunarisDolby.apk（App）、audioinfo（读系统音频状态的后台小程序）、atmosprobe（游戏杜比全景声自检探针）、quiet.dex（关掉“杜比后台服务”通知）。
 
 原 App 的源码不全，所以不重新编译整个 App，只改几处调用，再放进一个新的 dex：
   高级设置页  加一张卡片
@@ -253,11 +253,14 @@ def compile_info(w):
 def helper(out):
     run(CLANG, '--target=aarch64-linux-android35', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIE', '-pie', '-fstack-protector-strong',
         '-Wl,--build-id=none', '-s', '-o', out / 'audioinfo', APP / 'helper/audioinfo.c')
+    # 游戏杜比全景声自检用的探针（module/atmoscheck.sh 调用）
+    run(CLANG, '--target=aarch64-linux-android35', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIE', '-pie', '-fstack-protector-strong',
+        '-Wl,--build-id=none', '-s', '-o', out / 'atmosprobe', APP / 'helper/atmosprobe.c', '-lOpenSLES')
 
 
 def record(out):
     rows = ''
-    for f in ('LunarisDolby.apk', 'audioinfo', 'quiet.dex'):
+    for f in ('LunarisDolby.apk', 'audioinfo', 'atmosprobe', 'quiet.dex'):
         b = (out / f).read_bytes()
         rows += '%s  %s\n' % (hashlib.sha256(b).hexdigest(), f)
         print(f, len(b), hashlib.sha256(b).hexdigest())

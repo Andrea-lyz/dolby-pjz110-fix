@@ -65,6 +65,8 @@ set -- $(/system/bin/sh "$M/atmosgame.sh" status 2>/dev/null)
 case "$2" in 0) g='设置为不改' ;; 1) g='设置为打开并交给空间音频' ;; 2) g='设置为只打开（不交给空间音频）' ;; *) g='设置为官方做法（杜比游戏音效）' ;; esac
 if [ "$2" = "$3" ]; then g="$g，已生效"; else g="$g，现在没生效；$(grep ATMOS_GAME "$R/post-fs-data.log" 2>/dev/null | tail -n 1)"; fi
 echo "游戏杜比全景声：$g"
+c=$(/system/bin/sh "$M/atmoscheck.sh" status 2>/dev/null)
+echo "游戏杜比自检：${c:-还没跑（开机稳定后自动跑一次）}"
 if [ "$(conf AUDIO_INFO)" = 0 ]; then echo '音频信息：设置为不提供'
 elif [ "$(getprop init.svc.mio-dolby-info)" = running ]; then echo '音频信息：后台小程序正常'
 else echo "音频信息：后台小程序没在运行；$(tail -n 1 "$R/audioinfo.log" 2>/dev/null)"; fi
@@ -74,6 +76,7 @@ show '文件加载' "$R/post-fs-data.log"
 show '稳定检查' "$R/service.log"
 show '系统播放器' "$R/player.log"
 show '空间音频' "$R/spat.log"
+show '游戏杜比自检' "$R/atmoscheck.log"
 show '音频信息' "$R/audioinfo.log"
 show '杜比 App 安装' "$R/app-install.log"
 echo "—— 出错存档（$LOGS）"
