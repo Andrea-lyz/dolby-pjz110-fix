@@ -29,8 +29,11 @@ while IFS="$tab" read -r source target stock ours label; do
     [ "$(sha "$MODPATH/early/$source")" = "$ours" ] || abort "安装包损坏：$source"
 done < "$MODPATH/early/vintf.tsv"
 . "$MODPATH/stock.conf"
+# 装着本模块时读到的是它替换的内容：本版的，或以前版本的（从旧版直接更新），都算正常
 now=$(sha /odm/etc/audio_effects_config.xml)
-[ "$now" = "$EFFECTS_STOCK" ] || [ "$now" = "$EFFECTS_OURS" ] || abort '系统音效配置与适配版本不同'
+known=
+for s in "$EFFECTS_STOCK" "$EFFECTS_OURS" $EFFECTS_OLD; do [ "$now" != "$s" ] || known=1; done
+[ -n "$known" ] || abort '系统音效配置与适配版本不同'
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 while IFS="$tab" read -r source mode label; do

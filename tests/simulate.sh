@@ -697,6 +697,15 @@ flash
 ok '更新模块：保留设置和记账' 'grep -qx FREEZE_OPLUS=1 "$N/config.conf" && grep -qx FIX_AC3=0 "$N/config.conf" && grep -qx FIX_SPAT=0 "$N/config.conf" && grep -qx AC4_MC=0 "$N/config.conf" && grep -qx AC4_IMS=1 "$N/config.conf" && grep -qx AC4_TUNE=3 "$N/config.conf" && grep -qx AUDIO_INFO=0 "$N/config.conf" && grep -qx SAVE_LOG=0 "$N/config.conf" && [ ! -e "$N/.runtime/player.off" ] && [ -e "$N/.runtime/app-installed-by-module" ] && ! grep -q ABORT "$ROOT/flash.log"'
 rm -rf "$N"; sed -i '/^AC4_MC=/d; /^AC4_IMS=/d; /^AC4_TUNE=/d' "$D/config.conf"; flash
 ok '从旧版更新：旧设置里没有的新项用默认' 'grep -qx AC4_MC=1 "$N/config.conf" && grep -qx AC4_IMS=0 "$N/config.conf" && grep -qx AC4_TUNE=2 "$N/config.conf" && grep -qx FIX_AC3=0 "$N/config.conf" && ! grep -q ABORT "$ROOT/flash.log"'
+# 装着旧版时系统读到的是旧版替换的音效配置（例如 1.4.0 还没登记游戏音效），它的校验值在 EFFECTS_OLD 里
+FX="$ROOT/odm/etc/audio_effects_config.xml"; cp "$FX" "$ROOT/fx.keep"
+grep -q '^EFFECTS_OLD=' "$ROOT/pkg/stock.conf" || echo 'EFFECTS_OLD=""' >> "$ROOT/pkg/stock.conf"
+echo old-version > "$FX"; sed -i "s/^EFFECTS_OLD=\"/EFFECTS_OLD=\"$(h "$FX") /" "$ROOT/pkg/stock.conf"
+rm -rf "$N"; flash
+ok '从旧版更新：读到旧版替换的音效配置也能刷入' '! grep -q ABORT "$ROOT/flash.log" && [ -e "$P/gate.sh" ]'
+rm -rf "$N"; echo someone-else > "$FX"; flash
+ok '音效配置不认识（例如别的模块改过）：拒绝刷入' 'grep -q "ABORT 系统音效配置与适配版本不同" "$ROOT/flash.log"'
+cp "$ROOT/fx.keep" "$FX"
 rm -rf "$N"; echo changed > "$ROOT/$MAN1"; flash
 ok '系统清单不同：拒绝刷入' 'grep -q "ABORT 系统清单与适配版本不同" "$ROOT/flash.log"'
 rm -rf "$N"; mkdir -p "$ROOT/data/adb/modules/dolby_pjz110_nm"; flash; rm -rf "$ROOT/data/adb/modules/dolby_pjz110_nm"

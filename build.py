@@ -120,6 +120,10 @@ GAMEDAP_IN = {  # 文件名：(校验值, 包内位置或 None, 标签)
 # 游戏音效的 AIDL 外壳：拿原压缩包里杜比音效的外壳（libswdapaidl.so，没打过补丁的）改出一份
 GDP_AIDL = 'system/vendor/lib64/soundfx/libswgdpaidl.so'
 EFFECTS = 'system/odm/etc/audio_effects_config.xml'
+# 以前各版本放进去的音效配置（装着旧版时系统读到的就是它），从旧版直接更新时也要认
+EFFECTS_OLD = [
+    'ea3a9a77edf3601a02fe5ee1643f27924ed856f565ae95468ce3695a6d02e783',  # 1.0.0 测试版 – 1.4.0：还没登记游戏音效
+]
 GDP_STR = [  # 位置、原字节、新字节（长度相同）
     (0xdcdf, b'/vendor/lib64/soundfx/libswdap.so\0', b'/vendor/lib64/soundfx/libswgdp.so\0'),   # 加载的核心库
     (0x116b0, b'9d4921da-8225-4f29-aefa-39537a04bcaa\0', b'3783c334-d3a0-4d13-874f-0032e5fb80e2\0'),   # 实现 uuid（DAP_game）
@@ -329,6 +333,8 @@ def main():
         v += f'{name}\t{target}\t{STOCK[target]}\t{sha(b)}\t{label}\n'
     out['early/vintf.tsv'] = v.encode()
     out['stock.conf'] = f"EFFECTS_STOCK={STOCK['/odm/etc/audio_effects_config.xml']}\nEFFECTS_OURS={sha(out['system/odm/etc/audio_effects_config.xml'])}\n".encode()
+    assert sha(out[EFFECTS]) not in EFFECTS_OLD
+    out['stock.conf'] += f'EFFECTS_OLD="{" ".join(EFFECTS_OLD)}"\n'.encode()
     out['stock.conf'] += f'PLAYER_STOCK={PLAYER_SHA}\n'.encode()
     out['stock.conf'] += f'NUPLAYER_STOCK={NUPLAYER_SHA}\n'.encode()
     out['player.tsv'] = player_rows()
