@@ -25,12 +25,19 @@ elif [ "$(cat "$M/.runtime/refuse.boot" 2>/dev/null)" = "$boot" ]; then
     why=$(cat "$M/.runtime/refuse")
     [ -n "$why" ] || why='NoMount 不可用'
 else
-    while IFS="$tab" read -r source target size label; do
-        n=$((n+1))
-        if [ ! -f "$target" ]; then why="NoMount 没有加载：$target"; break; fi
-        if [ "$(stat -c %s "$target")" != "$size" ]; then why="文件大小不对：$target"; break; fi
-        if [ "$(stat -c %C "$target")" != "$label" ]; then why="文件标签不对：$target"; break; fi
-    done < "$P/files.tsv"
+    # 一次查完全部文件（逐个查要 0.7 秒，这时系统在等）；有出入才逐个找出是哪个
+    want=$(cut -f2- "$P/files.tsv")
+    now=$(cut -f2 "$P/files.tsv" | xargs stat -c "%n$tab%s$tab%C" 2>/dev/null)
+    if [ -n "$want" ] && [ "$now" = "$want" ]; then
+        n=$(grep -c . "$P/files.tsv")
+    else
+        while IFS="$tab" read -r source target size label; do
+            n=$((n+1))
+            if [ ! -f "$target" ]; then why="NoMount 没有加载：$target"; break; fi
+            if [ "$(stat -c %s "$target")" != "$size" ]; then why="文件大小不对：$target"; break; fi
+            if [ "$(stat -c %C "$target")" != "$label" ]; then why="文件标签不对：$target"; break; fi
+        done < "$P/files.tsv"
+    fi
     [ -n "$why" ] || [ "$n" -gt 0 ] || why='文件清单为空'
 fi
 [ -n "$why" ] || . "$M/common.sh"

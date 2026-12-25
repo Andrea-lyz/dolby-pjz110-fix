@@ -450,7 +450,7 @@ public final class AudioInfo {
         AudioText t = new AudioText();
         t.title = "读不到当前音频信息";
         t.summary = "模块的后台小程序没有回应";
-        t.lines.add("请在 KernelSU 里点这个模块的“操作”，看“音频信息”一行。");
+        t.lines.add("请在 KernelSU 里打开这个模块的页面，看“音频信息”一行。");
         show(t);
     }
 

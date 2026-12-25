@@ -34,6 +34,7 @@ jobs:
           for f in module/*.sh module/early/*.sh patch/*.sh tests/ac4core/build.sh; do
             bash -n "$f"
           done
+          node --check module/webroot/app.js
 
       - name: KernelSU update.json generator (dry run)
         run: |

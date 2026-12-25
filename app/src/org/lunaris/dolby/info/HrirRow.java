@@ -116,7 +116,7 @@ public final class HrirRow {
                 break;
         }
         if (err == 1) return s + (zh ? "\n后台服务没有响应，请确认模块已生效、AUDIO_INFO=1" : "\nHelper not responding; check the module is active and AUDIO_INFO=1");
-        if (err == 2) return s + (zh ? "\n没切成功（详见模块“操作”里的状态），仍是之前的设置" : "\nSwitch failed; see the module action for details");
+        if (err == 2) return s + (zh ? "\n没切成功（详见模块页面里的“头部模型”），仍是之前的设置" : "\nSwitch failed; see the module page for details");
         if (now != want) return s + (zh ? "\n设置还没生效，重启手机或再选一次" : "\nNot applied yet; reboot or select again");
         if (changed) return s + (zh ? "\n已切换：断开再连上耳机后生效" : "\nSwitched: reconnect your headphones to apply");
         return s + (zh ? "\n只换直达声部分，房间感不变；换完需断开再连上耳机" : "\nOnly the direct sound changes; reconnect headphones after switching");
