@@ -1,0 +1,2 @@
+# ATMOS_GAME=3 每行一个游戏包名，改后重启。默认不放行普通应用。
+# com.example.game

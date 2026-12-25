@@ -34,7 +34,9 @@ fi
 case "$v" in 0|1|2|3) ;; *) echo "HRIR $v fail 档位不对"; exit 1 ;; esac
 
 # 先撤掉旧规则，下面才能读到真正的原厂文件
-for f in MUSIC MOVIE; do "$NM" rule del "$D/SPAT_AUDIOX_ROOMMODEL_$f.bin" >/dev/null 2>&1; done
+music="$D/SPAT_AUDIOX_ROOMMODEL_MUSIC.bin"
+movie="$D/SPAT_AUDIOX_ROOMMODEL_MOVIE.bin"
+nm_remove "$music" "$movie" || fail '撤回旧规则失败'
 [ "$v" != 0 ] || { echo 'HRIR 0 ok'; exit 0; }
 
 eval want=\$OUT_SHA$v data=\$SRC$v
@@ -49,10 +51,8 @@ if [ "$(sha "$out")" != "$want" ]; then
 fi
 chmod 644 "$out"
 chcon u:object_r:vendor_configs_file:s0 "$out" || fail '设标签失败'
-for f in MUSIC MOVIE; do
-    "$NM" rule add "$D/SPAT_AUDIOX_ROOMMODEL_$f.bin" "$out" >/dev/null 2>&1 || {
-        for g in MUSIC MOVIE; do "$NM" rule del "$D/SPAT_AUDIOX_ROOMMODEL_$g.bin" >/dev/null 2>&1; done
-        fail 'NoMount 规则没加上'
-    }
-done
+nm_add_system "$music" "$out" "$movie" "$out" || {
+    nm_remove "$music" "$movie"
+    fail 'NoMount 规则没加上'
+}
 echo "HRIR $v ok"

@@ -79,8 +79,10 @@ old=$(sed -n 's/^ATMOS_GAME=\([0-3]\).*/\1/p' "/data/adb/modules/$ID/config.conf
 old=$(sed -n 's/^HRIR=\([0-3]\).*/\1/p' "/data/adb/modules/$ID/config.conf" 2>/dev/null | tail -n 1)
 [ -z "$old" ] || sed -i "s/^HRIR=.*/HRIR=$old/" "$MODPATH/config.conf"
 
-# 默认不加载；开机检查通过后由 post-fs-data.sh 打开
-touch "$MODPATH/skip_mount"
+# 保留游戏列表，始终禁止元模块全局加载
+games="/data/adb/modules/$ID/games.list"
+[ ! -f "$games" ] || cp "$games" "$MODPATH/games.list" || abort '保留游戏列表失败'
+touch "$MODPATH/skip_mount" || abort '无法禁止全局加载'
 [ ! -d "/data/adb/modules/$ID/.runtime" ] || cp -a "/data/adb/modules/$ID/.runtime" "$MODPATH/"
 rm -f "$MODPATH/.runtime/player.off"
 
@@ -112,7 +114,7 @@ elif [ "$game" = 3 ] && ! grep -qE "^AF_(STOCK|OUT)_[0-9]+=$(sha /system/lib64/l
     ui_print '- 系统 AudioFlinger 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
 else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'
-    ui_print '  （别在 NoMount 里排除游戏，否则游戏看不到本模块）'
+    ui_print '  （3 档请在模块 games.list 每行填写一个游戏包名，重启生效，别在 NoMount 里排除游戏）'
 fi
 # 1.5.6 带的 88.2kHz 直通搬去了另一个模块，它装上时会沿用这里的 DIRECT_88K 设置
 if [ -d /data/adb/modules/coloros_music_enhance ]; then
