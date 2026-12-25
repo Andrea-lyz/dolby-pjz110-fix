@@ -1,36 +1,30 @@
 #!/system/bin/sh
-# 卸载：恢复音效中心，卸掉由本模块装的杜比 App，删掉早期文件。
+# 卸载：卸掉由本模块装的杜比 App，删掉早期文件；音效中心在开机完成后恢复。
 # 出错存档一起删；杜比自己的数据 /data/vendor/dolby 不删。
 M=${0%/*}
 . "$M/common.sh"
 R="$M/.runtime"
-CENTER=com.oplus.audio.effectcenter
-restore_center=0
 remove_app=0
-[ "$(cat "$R/audioeffectcenter-disabled-by-module" 2>/dev/null)" != "$CENTER" ] || restore_center=1
 [ ! -e "$R/app-installed-by-module" ] || remove_app=1
+# 停用音效中心时已放好开机后恢复它的脚本（见 oplus-restore.sh），这里再放一次，以防没有
+[ ! -e "$R/audioeffectcenter-disabled-by-module" ] || /system/bin/sh "$M/oplus-center.sh" guard
 
 # 卸载脚本在开机早期运行，这时还不能操作应用，所以放到后台等开机完成
-if [ "$restore_center$remove_app" != 00 ]; then
+if [ "$remove_app" = 1 ]; then
     (
         run_pm() { "$BB" timeout -s TERM -k 2 "$@"; }
         n=0
         while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 120 ]; do n=$((n+1)); sleep 2; done
         sleep 10
         n=0
-        while [ "$n" -lt 3 ] && [ "$restore_center$remove_app" != 00 ]; do
+        while [ "$n" -lt 3 ] && [ "$remove_app" = 1 ]; do
             n=$((n+1))
-            if [ "$restore_center" = 1 ]; then
-                run_pm 10 pm enable --user 0 "$CENTER" && restore_center=0
-            fi
-            if [ "$remove_app" = 1 ]; then
-                # 只卸 /data/app 里的；已经没有了就算完成
-                case "$(run_pm 10 pm path --user 0 "$DOLBY_APP")" in
-                    package:/data/app/*) run_pm 20 pm uninstall --user 0 "$DOLBY_APP" && remove_app=0 ;;
-                    '') [ -z "$(run_pm 10 pm path android)" ] || remove_app=0 ;;
-                    *) remove_app=0 ;;
-                esac
-            fi
+            # 只卸 /data/app 里的；已经没有了就算完成
+            case "$(run_pm 10 pm path --user 0 "$DOLBY_APP")" in
+                package:/data/app/*) run_pm 20 pm uninstall --user 0 "$DOLBY_APP" && remove_app=0 ;;
+                '') [ -z "$(run_pm 10 pm path android)" ] || remove_app=0 ;;
+                *) remove_app=0 ;;
+            esac
             sleep 5
         done
     ) </dev/null >/dev/null 2>&1 &

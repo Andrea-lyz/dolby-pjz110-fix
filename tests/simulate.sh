@@ -462,7 +462,8 @@ head -n 1 "$ROOT/results" > "$log"; sed -i 1d "$ROOT/results"
 echo "ATMOS_CHECK $(cat "$log")"
 E
 }
-svc() { new; start_boot; early; pfd; gate; good_service; quick 通过：好 多跑了; }
+svc() { new; start_boot; early; pfd; gate; good_service; quick 通过：好 多跑了; GUARD="$ROOT/data/adb/boot-completed.d/dolby_pjz110_fix-oplus.sh"; }
+booted() { [ ! -e "$GUARD" ] || bash "$GUARD" || true; }   # KernelSU 开机完成后运行 boot-completed.d，不管模块停没停用
 svc; sed -i 's/ 1671 0/ 9000 0/' "$ROOT/proc/77/stat"; bash "$D/service.sh"
 ok '音频服务重启过：下次停用' 'grep -q 重启过 "$P/blocked"'
 svc; sed -i 's/codec=running/codec=restarting/' "$ROOT/props"; bash "$D/service.sh"
@@ -565,7 +566,22 @@ ok '你自己停用的：默认不去动它' '[ "$(cat "$ROOT/center")" = disabl
 svc; echo disabled > "$ROOT/center"; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1/' "$D/config.conf"; bash "$D/service.sh"
 ok '你自己停用的：不记到模块名下' '[ ! -e "$D/.runtime/$S1" ]'
 svc; touch "$ROOT/fail_disable"; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1/' "$D/config.conf"; bash "$D/service.sh"
-ok '停用失败：不记账' '[ ! -e "$D/.runtime/$S1" ]'
+ok '停用失败：不记账，不留脚本' '[ ! -e "$D/.runtime/$S1" ] && [ ! -e "$GUARD" ]'
+svc; ui oplus off; bash "$D/service.sh"; booted
+ok '模块还在用：开机后的恢复脚本什么都不做' '[ "$(cat "$ROOT/center")" = disabled ] && [ -e "$GUARD" ] && [ -e "$D/.runtime/$S1" ]'
+touch "$D/disable"; booted
+ok '在 KernelSU 里停用模块：开机后恢复音效中心，销账，脚本自删' '[ "$(cat "$ROOT/center")" = enabled ] && [ ! -e "$GUARD" ] && [ ! -e "$D/.runtime/$S1" ]'
+rm -f "$D/disable"; start_boot; early; pfd; gate; bash "$D/service.sh"
+ok '再启用模块：按设置重新停用，恢复脚本也重新放好' '[ "$(cat "$ROOT/center")" = disabled ] && [ -e "$GUARD" ] && [ -e "$D/.runtime/$S1" ]'
+touch "$D/disable" "$ROOT/fail_pm"; booted
+ok '恢复没成功：脚本留着，下次开机再试' '[ -e "$GUARD" ] && rm "$ROOT/fail_pm" && booted && [ "$(cat "$ROOT/center")" = enabled ] && [ ! -e "$GUARD" ]'
+svc; ui oplus off; echo absent > "$ROOT/center"; touch "$D/disable"; booted
+ok '停用模块时系统里已没有音效中心：脚本不留着' '[ ! -e "$GUARD" ]'
+svc; ui oplus off; bash "$D/service.sh"; rm -f "$GUARD"; start_boot; early; pfd; gate; bash "$D/service.sh"
+ok '从旧版更新上来：开机时补放恢复脚本' '[ -e "$GUARD" ]'
+ok '在页面里打开音效中心：恢复脚本一起删掉' 'ui oplus on && [ ! -e "$GUARD" ]'
+svc; ui oplus off; echo enabled > "$ROOT/center"
+ok '停用后被别处打开的：还能再停用' 'ui oplus off && [ "$(cat "$ROOT/center")" = disabled ]'
 svc; echo absent > "$ROOT/center"; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1/' "$D/config.conf"; bash "$D/service.sh"
 ok '没有音效中心：跳过' '[ ! -e "$D/.runtime/$S1" ] && grep -q STABLE "$D/.runtime/service.log"'
 svc; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1/' "$D/config.conf"; bash "$D/service.sh"; echo 测试 > "$P/blocked"; start_boot; early; pfd; bash "$D/service.sh"
@@ -601,8 +617,8 @@ settle() { # 等卸载脚本的后台部分结束，最多 20 秒
   for i in $(seq 200); do pgrep -f "$D/uninstall.sh" >/dev/null || return; /usr/bin/sleep 0.1; done
 }
 svc; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1/' "$D/config.conf"; bash "$D/service.sh"; mkdir -p "$ROOT/data/vendor/dolby"; echo db > "$ROOT/data/vendor/dolby/x"
-bash "$D/uninstall.sh"; rm -rf "$D"; settle
-ok '卸载：恢复音效中心' '[ "$(cat "$ROOT/center")" = enabled ]'
+rm -f "$GUARD"; bash "$D/uninstall.sh"; rm -rf "$D"; settle
+ok '卸载：恢复音效中心，不留脚本' '[ "$(cat "$ROOT/center")" = disabled ] && booted && [ "$(cat "$ROOT/center")" = enabled ] && [ ! -e "$GUARD" ]'
 ok '卸载：卸掉模块装的 App' '[ ! -e "$ROOT/app" ]'
 ok '卸载：清掉早期文件，保留杜比数据' '[ ! -e "$P" ] && [ -e "$ROOT/data/vendor/dolby/x" ]'
 svc; echo "$ROOT/data/app/mine/base.apk" > "$ROOT/app"; bash "$D/service.sh"; rm -f "$ROOT/pmlog"; bash "$D/uninstall.sh"; settle
