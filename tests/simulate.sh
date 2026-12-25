@@ -20,13 +20,18 @@ E
 cat > "$W/bin/chcon" <<'E'
 #!/bin/bash
 [ -e "$ROOT/fail_chcon" ] && exit 1
-echo "$2|$1" >> "$ROOT/labels"
+l=$1; shift
+for f; do echo "$f|$l" >> "$ROOT/labels"; done
 E
 cat > "$W/bin/stat" <<'E'
 #!/bin/bash
-if [ "$1 $2" = "-c %C" ]; then
-  awk -F'|' -v p="$3" '$1==p{l=$2} END{print l}' "$ROOT/labels"
-  exit
+if [ "$1" = -c ] && [[ "$2" == *%C* ]]; then
+  fmt=$2; shift 2; rc=0
+  for f; do
+    l=$(awk -F'|' -v p="$f" '$1==p{l=$2} END{print l}' "$ROOT/labels")
+    if [ "$fmt" = %C ]; then echo "$l"; else /usr/bin/stat -c "${fmt//%C/$l}" "$f" || rc=1; fi
+  done
+  exit $rc
 fi
 exec /usr/bin/stat "$@"
 E
@@ -57,6 +62,7 @@ E
 cat > "$W/nm" <<'E'
 #!/bin/bash
 [ -e "$ROOT/fail_nm" ] && [ "$1" = rule ] && exit 1
+[ "$1 $2" != "uid list" ] || cat "$ROOT/uids" 2>/dev/null
 [ "$1" = rule ] || exit 0
 op=$2; shift 2
 db="$ROOT/rules"
@@ -120,7 +126,13 @@ cat > "$W/bin/readlink" <<'E'
 #!/bin/bash
 case "$2" in */data/adb/metamodule) cat "$ROOT/metamodule" ;; *) echo "$2" ;; esac
 E
-for c in chown chmod sync sleep; do printf '#!/bin/bash\nexit 0\n' > "$W/bin/$c"; done
+for c in chown chmod sync; do printf '#!/bin/bash\nexit 0\n' > "$W/bin/$c"; done
+cat > "$W/bin/sleep" <<'E'
+#!/bin/bash
+[ ! -e "$ROOT/on_sleep" ] || bash "$ROOT/on_sleep" "$1"   # 模拟等待期间发生的事
+case "$1" in 0.*) /usr/bin/sleep "$1" ;; esac   # 等后台日志的，真等
+exit 0
+E
 cat > "$W/bin/setprop" <<'E'
 #!/bin/bash
 echo "$*" >> "$ROOT/setprops"
@@ -142,6 +154,14 @@ case " $* " in *' OplusSpatEffect_AIDL:D '*) # 空间音频日志：放完一遍
     done < "$ROOT/spat.done"
   fi
   exit ;;
+esac
+case " $* " in *' -s AudioMixer '*) # 游戏杜比自检：边放边收，不能用 -d
+  case " $* " in *' -d '*) exit ;; esac
+  echo $$ > "$ROOT/live.pid"
+  while IFS= read -r l; do
+    case "$l" in WAIT*) /usr/bin/sleep "${l#WAIT}" ;; *) echo "$l" ;; esac
+  done < "$ROOT/atmos.txt"
+  exec /usr/bin/sleep 30 ;;
 esac
 case " $* " in *' -d '*)
   echo '12-03 00:34:28.1 1 1 D CCodec  : allocate(c2.dolby.ac4.decoder)'
@@ -237,8 +257,11 @@ ok() {
   fi
 }
 good_service() {
-  mkdir -p "$ROOT/proc/77"
-  echo "77 (x y) S 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1671 0" > "$ROOT/proc/77/stat"
+  for i in 77 88; do
+    mkdir -p "$ROOT/proc/$i"
+    echo "$i (x y) S 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1671 0" > "$ROOT/proc/$i/stat"
+  done
+  echo ro.boottime.mio-dolby-codec=16715137181 >> "$ROOT/props"
   for s in vendor.audio-hal-aidl audioserver; do
     printf 'init.svc_debug_pid.%s=77\nro.boottime.%s=16715137181\n' "$s" "$s" >> "$ROOT/props"
   done
@@ -264,6 +287,7 @@ start_boot; early; pfd; gate; bash "$D/service.sh"
 ok '第二次开机：同样正常，记账还在' 'ours && [ "$(mounts)" = 0 ] && grep -q STABLE "$D/.runtime/service.log" && [ -e "$D/.runtime/app-installed-by-module" ]'
 
 # 使用小文件模拟已校验的缓存库，运行真实的挂载、校验、撤回流程。
+game_setup() {
 new; start_boot
 mkdir -p "$ROOT/data/system" "$ROOT/system/lib64" "$D/hrir"
 echo original > "$ROOT/system/lib64/libaudioflinger.so"
@@ -273,7 +297,9 @@ sed -i "s/^AF_STOCK_1=.*/AF_STOCK_1=$(h "$ROOT/system/lib64/libaudioflinger.so")
 printf 'com.test.game\ncom.test.alias\ncom.test.other\ncom.test.system\n' > "$D/games.list"
 printf 'com.test.game 10123 x\ncom.test.alias 10123 x\ncom.test.other 10456 x\ncom.test.system 1000 x\ncom.test.game2 10999 x\n' > "$ROOT/data/system/packages.list"
 gx="$ROOT/system_ext/lib64/libgameextimpl.so"
+}
 game() { bash "$D/atmosgame.sh"; }
+game_setup
 wilhelm="$ROOT/system/lib64/libwilhelm.so"
 flinger="$ROOT/system/lib64/libaudioflinger.so"
 game_rules() {
@@ -307,6 +333,70 @@ bash "$D/hrir.sh" 2
 ok 'HRIR：替换旧全局规则，识别 UID 后缀' '[ "$(wc -l < "$ROOT/rules")" = 2 ] && [ "$(grep -Fc "[UID: 0-9999]" "$ROOT/rules")" = 2 ] && bash "$D/hrir.sh" status | grep -q " 2$"'
 bash "$D/hrir.sh" 0
 ok 'HRIR：关闭时清空两条规则' '[ ! -s "$ROOT/rules" ]'
+
+# WebUI 改游戏名单：马上增删放行规则，不动别的
+ui() { bash "$D/webui.sh" "$@"; }
+uids() { sed -n "s|^$gx -> .* \[UID: \([0-9]*\)\]$|\1|p" "$ROOT/rules" | sort | tr '\n' ' '; }
+line() { ui state 2>/dev/null | grep -qxF "$(printf "$1")"; }
+game_setup; echo com.test.game > "$D/games.list"; game > /dev/null; cp "$ROOT/rules" "$ROOT/rules.boot"
+ok '名单：开机放行一个游戏' '[ "$(uids)" = "10123 " ]'
+ok '名单：没变时重新放行不动规则' 'ui games sync && cmp "$ROOT/rules" "$ROOT/rules.boot"'
+printf '# 说明\r\ncom.test.game' > "$D/games.list"
+ok '名单：添加后马上放行，说明和原有的都在' 'ui games add com.test.other && [ "$(uids)" = "10123 10456 " ] && [ "$(tr -d "\r" < "$D/games.list" | tr "\n" " ")" = "# 说明 com.test.game com.test.other " ]'
+ok '名单：重复添加只有一行' 'ui games add com.test.game && [ "$(grep -c com.test.game "$D/games.list")" = 1 ] && [ "$(uids)" = "10123 10456 " ]'
+ok '名单：移除后马上撤回，只动这一个' 'ui games remove com.test.game && [ "$(uids)" = "10456 " ] && ! grep -q com.test.game "$D/games.list" && grep -q 说明 "$D/games.list" && [ "$(wc -l < "$ROOT/rules")" = 4 ]'
+ok '名单：共用 UID 的还在名单里就不撤' 'ui games add com.test.game && ui games add com.test.alias && ui games remove com.test.game && [ "$(uids)" = "10123 10456 " ]'
+cp "$D/games.list" "$ROOT/games.keep"
+ok '名单：包名不对就拒绝，名单不变' '! ui games add "a;reboot" 2>/dev/null && ! ui games add noprefix 2>/dev/null && ! ui games add "com.a b.c" 2>/dev/null && ! ui games add 2>/dev/null && cmp "$D/games.list" "$ROOT/games.keep"'
+sed -i 's/^com.test.other 10456/com.test.other 10789/' "$ROOT/data/system/packages.list"
+ok '名单：游戏重装后按新 UID 放行，旧的撤回' 'line "game\tcom.test.other\tclosed" && ui games sync && [ "$(uids)" = "10123 10789 " ] && line "game\tcom.test.other\tok"'
+echo '[ 10789 ]' > "$ROOT/uids"; ui games add com.test.gone > /dev/null
+ok '名单：状态里看得出被 NoMount 排除、没安装' 'line "game\tcom.test.other\texcluded" && line "game\tcom.test.gone\tmissing" && line "game\tcom.test.alias\tok"'
+ok '名单：全部移除后没有游戏规则' 'for p in com.test.other com.test.alias com.test.gone; do ui games remove $p; done; [ "$(uids)" = "" ] && [ "$(wc -l < "$ROOT/rules")" = 3 ]'
+mkdir -p "$ROOT/data/adb/modules_update/dolby_pjz110_fix"; echo old > "$ROOT/data/adb/modules_update/dolby_pjz110_fix/games.list"
+ok '名单：刷了新版还没重启时，新版那份也跟着改' 'ui games add com.test.game && cmp "$D/games.list" "$ROOT/data/adb/modules_update/dolby_pjz110_fix/games.list"'
+: > "$ROOT/rules"
+ok '名单：档位 3 没生效时只存名单，不加规则' 'ui games add com.test.other | grep -q later && grep -qx com.test.other "$D/games.list" && [ ! -s "$ROOT/rules" ]'
+mkdir -p "$ROOT/data/app/~~a-b==/com.test.game-x_-y==/lib/arm64" "$ROOT/data/app/~~c==/com.test.other-z==/lib/arm64"; touch "$ROOT/data/app/~~a-b==/com.test.game-x_-y==/lib/arm64/libDolbyAtmosRenderer.so"
+ok '名单：认得出带杜比插件的游戏' '[ "$(ui state | grep ^dolby)" = "$(printf "dolby\tcom.test.game")" ]'
+
+# 游戏杜比自检
+probe() { # 每次运行时放完的缓冲数：放 1 秒时、放 3 秒时
+  cat > "$D/atmosprobe" <<E
+#!/bin/bash
+echo "\$1" >> "\$ROOT/probes"
+[ ! -e "\$ROOT/on_probe" ] || bash "\$ROOT/on_probe"
+case \$1 in 1) n=$1 ;; *) n=$2 ;; esac
+echo "create=0 realize=0 buffers=\$n seconds=\$1"
+E
+  /usr/bin/chmod +x "$D/atmosprobe"; rm -f "$ROOT/probes"
+}
+check() { bash "$D/atmoscheck.sh"; }
+ran() { tr '\n' ' ' < "$ROOT/probes"; }
+game_setup; echo gameext > "$D/atmosgame/libgameextimpl.so"; sed -i "s/^GX_SHA=.*/GX_SHA=$(h "$D/atmosgame/libgameextimpl.so")/" "$D/atmosgame.sh"; game > /dev/null
+echo init.svc_debug_pid.audioserver=77 >> "$ROOT/props"
+cat > "$ROOT/atmos.txt" <<'E'
+GameExtImpl: isSupportAtmosGame: Found effect "DAP_game"
+AudioMixer: setParameter(GAMEEXT, process type, -1)
+DlbDapBufferAdapter: configure(inChannelMask = 0xC003F, outChannelMask = 0x3)
+E
+probe 99 299
+ok '自检：正常时只放 1 秒' 'check | grep -q "ATMOS_CHECK 通过" && [ "$(ran)" = "1 " ] && ui state | grep -q "^check.通过"'
+probe 20 290
+ok '自检：1 秒没通过，再放 3 秒确认' 'check | grep -q "ATMOS_CHECK 通过" && [ "$(ran)" = "1 3 " ]'
+probe 20 60
+ok '自检：两次都卡住才算没通过' 'check | grep -q "没通过：5.1.2 音轨卡住（3 秒只放了 60 个" && [ "$(ran)" = "1 3 " ]'
+probe 99 299; rm -f "$ROOT/logcat.args"; echo '[ -s "$ROOT/logcat.args" ] || touch "$ROOT/too_late"' > "$ROOT/on_probe"; check > /dev/null
+ok '自检：先开始收日志再放声音，收完就停' '[ ! -e "$ROOT/too_late" ] && [ ! -e "$D/.runtime/atmoscheck.log.live" ] && ! kill -0 "$(cat "$ROOT/live.pid")" 2> /dev/null'
+rm -f "$ROOT/on_probe"; probe 99 299; sed -i 1iWAIT1 "$ROOT/atmos.txt"
+ok '自检：日志晚到一会儿也认' 'check | grep -q "ATMOS_CHECK 通过" && [ "$(ran)" = "1 " ]'
+sed -i 1d "$ROOT/atmos.txt"
+probe 99 299; sed -i /outChannelMask/d "$ROOT/atmos.txt"
+ok '自检：游戏音效没建起来能看出' 'check | grep -q "没通过：杜比游戏音效没按"'
+probe 99 299; echo 'sed -i "s/^init.svc_debug_pid.audioserver=.*/init.svc_debug_pid.audioserver=78/" "$ROOT/props"' > "$ROOT/on_probe"
+ok '自检：把音频服务弄重启了就停，不再试' 'check | grep -q "没通过：放 5.1.2 时音频服务重启了" && [ "$(ran)" = "1 " ]'
+rm -f "$ROOT/on_probe"; sed -i 's/^ATMOS_GAME=.*/ATMOS_GAME=0/' "$D/config.conf"; probe 99 299
+ok '自检：设置为不改就跳过' 'check | grep -q "跳过" && [ ! -e "$ROOT/probes" ]'
 
 new; start_boot; early; start_boot; early; pfd
 ok '上次卡住：这次不替换' 'stock && ! bound && [ -e "$P/blocked" ]'
@@ -363,7 +453,16 @@ ok '清单换到一半被打断：能发现并重启' '[ -e "$ROOT/reboots" ] &&
 new; start_boot; gate
 ok '没替换清单：启动前检查不做任何事' '[ ! -e "$ROOT/reboots" ] && [ ! -e "$P/blocked" ]'
 
-svc() { new; start_boot; early; pfd; gate; good_service; }
+quick() { # 开机检查里的自检换成假的，每跑一次按顺序给一个结果
+  printf '%s\n' "$@" > "$ROOT/results"
+  cat > "$D/atmoscheck.sh" <<'E'
+log=${0%/*}/.runtime/atmoscheck.log
+[ "$1" != status ] || { head -n 1 "$log"; exit; }
+head -n 1 "$ROOT/results" > "$log"; sed -i 1d "$ROOT/results"
+echo "ATMOS_CHECK $(cat "$log")"
+E
+}
+svc() { new; start_boot; early; pfd; gate; good_service; quick 通过：好 多跑了; }
 svc; sed -i 's/ 1671 0/ 9000 0/' "$ROOT/proc/77/stat"; bash "$D/service.sh"
 ok '音频服务重启过：下次停用' 'grep -q 重启过 "$P/blocked"'
 svc; sed -i 's/codec=running/codec=restarting/' "$ROOT/props"; bash "$D/service.sh"
@@ -375,6 +474,70 @@ ok '未生效时：只更新说明，不动应用' 'grep -qF "未生效：测试
 svc; echo stock1 > "$ROOT/$MAN1"; bash "$D/service.sh"
 ok '清单中途变回原样：下次停用' 'grep -q 没有保持替换 "$P/blocked"'
 ok '不稳定时：不装 App、不动音效中心' '[ ! -e "$ROOT/installs" ] && [ ! -e "$ROOT/pmlog" ]'
+
+# 一进桌面先报结果，再观察；观察期出问题照样停用
+steps() { grep -oE '^(READY|ATMOS_CHECK|STABLE|UNSTABLE)' "$D/.runtime/service.log" | tr '\n' ' '; }
+during() { # 观察到第几段（60 或 20 秒那段）时，哪个服务重启
+  echo "[ \"\$1\" != $1 ] || sed -i 's/^init.svc_debug_pid.$2=.*/init.svc_debug_pid.$2=99/' \"\$ROOT/props\"" > "$ROOT/on_sleep"
+}
+svc; echo old > "$D/.runtime/atmoscheck.log"
+echo "[ \"\$1\" != 60 ] || { cp '$D/module.prop' '$ROOT/prop60'; bash '$D/webui.sh' state > '$ROOT/state60'; }" > "$ROOT/on_sleep"; bash "$D/service.sh"
+ok '开机检查：先报已生效并自检，观察完才算稳定' '[ "$(steps)" = "READY ATMOS_CHECK STABLE " ] && grep -qF "description=[已生效，正在观察稳定性]" "$ROOT/prop60" && grep -qF "description=[已生效]" "$D/module.prop"'
+ok '开机检查：观察期间 WebUI 显示正在观察，稳定后变' 'grep -q "^active.checking" "$ROOT/state60" && ui state | grep -q "^active.stable"'
+ok '开机检查：不留上次开机的自检结果' '! grep -qx old "$D/.runtime/atmoscheck.log"'
+svc; during 60 audioserver; bash "$D/service.sh"
+ok '开机检查：观察期音频服务重启，下次停用' '[ "$(steps)" = "READY ATMOS_CHECK UNSTABLE " ] && grep -q 音频服务重启过 "$P/blocked" && [ ! -e "$ROOT/installs" ]'
+svc; during 20 vendor.audio-hal-aidl; bash "$D/service.sh"
+ok '开机检查：最后 20 秒音频服务重启也能发现' 'grep -q 音频服务重启过 "$P/blocked"'
+svc; during 20 mio-dolby-codec; bash "$D/service.sh"
+ok '开机检查：最后 20 秒解码服务重启，下次停用' 'grep -q 反复重启 "$P/blocked"'
+svc; during 60 mio-dolby-codec; bash "$D/service.sh"
+ok '开机检查：解码服务早些时候重启过一次不算' '[ "$(steps)" = "READY ATMOS_CHECK STABLE " ] && [ ! -e "$P/blocked" ]'
+svc; sed -i 's/ 1671 0/ 9000 0/' "$ROOT/proc/88/stat"; bash "$D/service.sh"
+ok '开机检查：开机时解码服务重启过，等稳定了再自检' '[ "$(steps)" = "STABLE ATMOS_CHECK " ]'
+
+svc; quick 没通过：系统忙 通过：好; bash "$D/service.sh"
+ok '开机检查：进桌面时自检没通过，稳定后再确认一次' '[ "$(steps)" = "READY ATMOS_CHECK STABLE ATMOS_CHECK " ] && ui state | grep -q "^check.通过"'
+svc; quick '没通过：放 5.1.2 时音频服务重启了' 多跑了; bash "$D/service.sh"
+ok '开机检查：自检会弄重启音频服务的，不再试' '[ "$(steps)" = "READY ATMOS_CHECK STABLE " ]'
+
+# WebUI 的状态和解除保护
+S1="audioeffectcenter-disabled-by-module"
+svc; bash "$D/service.sh"
+for s in hwservicemanager mio-dolby-hidl mio-dolby-dms vendor.audio-hal-aidl audioserver mio-dolby-info; do echo "init.svc.$s=running" >> "$ROOT/props"; done
+snap() { ui state > "$ROOT/../st"; }
+it() { grep -q "^$(printf 'item\t%s\t%s\t%s\t%s' "$@")" "$W/st"; }
+snap
+ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "6 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "2 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
+f=$(sed -n 3p "$D/files.tsv" | cut -f2); echo changed > "$f"; rm -f "$(sed -n 5p "$D/files.tsv" | cut -f2)"; sed -i 's/^init.svc.audioserver=.*/init.svc.audioserver=restarting/' "$ROOT/props"; snap
+ok 'WebUI：文件没加载、服务没运行会指出来' 'it run bad 模块文件 "已加载 6 个，没加载 2 个：$f" && it run bad 系统服务 "audioserver：restarting"'
+echo 测试原因 > "$P/blocked"; : > "$P/rebooted"; start_boot; early; snap
+ok 'WebUI：没启用时说明原因，不逐项报错' 'grep -q "^active.no.保护已触发：测试原因" "$W/st" && grep -q "^blocked.测试原因" "$W/st" && ! grep -q "^item.feature" "$W/st"'
+ui unblock; start_boot; early
+ok 'WebUI：解除保护后下次开机恢复' 'bound && [ ! -e "$P/blocked" ] && [ ! -e "$P/rebooted" ]'
+ok 'WebUI：日志各节都在' '[ "$(ui logs | grep -c "^—— ")" = 11 ]'
+sums() { (cd "$ROOT" && find . -type f ! -name calls ! -name logcat.args ! -name pmlog -exec sha256sum {} + | sort); }
+ok 'WebUI：看状态、看日志都不改任何文件' 'sums > "$W/before"; ui state > /dev/null; ui logs > /dev/null; sums | cmp - "$W/before"'
+svc; bash "$D/service.sh"; up="$ROOT/data/adb/modules_update/dolby_pjz110_fix"
+frozen() { sed -n 's/^FREEZE_OPLUS=//p' "$1/config.conf"; }
+ok 'WebUI：显示音效中心开着' 'ui state | grep -qx "$(printf "oplus\ton")"'
+cp "$D/config.conf" "$W/conf"
+ok 'WebUI：停用音效中心，马上生效并记账，只改这一行设置' 'ui oplus off && [ "$(cat "$ROOT/center")" = disabled ] && [ -e "$D/.runtime/$S1" ] && [ "$(diff "$W/conf" "$D/config.conf" | grep -c "^[<>]")" = 2 ] && ui state | grep -qx "$(printf "oplus\tmodule")"'
+start_boot; early; pfd; gate; bash "$D/service.sh"
+ok 'WebUI：停用后重启保持' '[ "$(cat "$ROOT/center")" = disabled ] && [ "$(frozen "$D")" = 1 ]'
+ok 'WebUI：再打开，马上恢复' 'ui oplus on && [ "$(cat "$ROOT/center")" = enabled ] && [ ! -e "$D/.runtime/$S1" ] && cmp "$W/conf" "$D/config.conf"'
+echo disabled > "$ROOT/center"
+ok 'WebUI：你自己停用的能看出来，在这里也能打开' 'ui state | grep -qx "$(printf "oplus\tuser")" && ui oplus on && [ "$(cat "$ROOT/center")" = enabled ] && [ "$(frozen "$D")" = 0 ]'
+touch "$ROOT/fail_disable"
+ok 'WebUI：停用没成功就报错，设置不变' '! ui oplus off 2> "$W/err" && grep -q 停用没有成功 "$W/err" && [ "$(frozen "$D")" = 0 ] && ui state | grep -qx "$(printf "oplus\ton")"'
+rm -f "$ROOT/fail_disable"; mkdir -p "$up/.runtime"; cp "$D/config.conf" "$up/"
+ok 'WebUI：刷了新版还没重启时，新版的设置和记账也跟着改' 'ui oplus off && [ "$(frozen "$up")" = 1 ] && [ -e "$up/.runtime/$S1" ] && ui oplus on && [ "$(frozen "$up")" = 0 ] && [ ! -e "$up/.runtime/$S1" ]'
+sed -i /^FREEZE_OPLUS=/d "$D/config.conf"
+ok 'WebUI：设置里没有这一行就补上' 'ui oplus off && [ "$(frozen "$D")" = 1 ]'
+echo absent > "$ROOT/center"
+ok 'WebUI：系统里没有音效中心就不给开关' 'ui state | grep -qx "$(printf "oplus\tnone")"'
+ok 'WebUI：不认识的命令报错' '! ui 2>/dev/null && ! ui oplus 2>/dev/null && ! ui games 2>/dev/null && ! ui games drop a.b 2>/dev/null'
+ok 'WebUI：打进了包，执行按钮去掉了' '[ -s "$TPL/webroot/index.html" ] && [ -s "$TPL/webroot/app.js" ] && [ -s "$TPL/webroot/style.css" ] && [ ! -e "$TPL/action.sh" ]'
 
 # 清单换接
 new; start_boot; early; pfd; touch "$ROOT/fail_nm"; gate
@@ -393,7 +556,6 @@ start_boot; early; pfd; gate
 ok '规则和挂载都失败：重启后是原系统' 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
 
 # 音效中心
-S1="audioeffectcenter-disabled-by-module"
 svc; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1\r/' "$D/config.conf"; bash "$D/service.sh"
 ok '设为停用：稳定后停用并记账' '[ "$(cat "$ROOT/center")" = disabled ] && [ -e "$D/.runtime/$S1" ]'
 sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=0/' "$D/config.conf"; start_boot; early; pfd; gate; bash "$D/service.sh"

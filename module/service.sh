@@ -1,10 +1,13 @@
 #!/system/bin/sh
-# 开机后检查一次是否稳定；不常驻，不重启任何系统服务。
+# 开机后检查是否稳定；不常驻，不重启任何系统服务。分两步：
+#   一进桌面就看：开机到现在音频服务、解码服务都没重启过，就先报“已生效”，并跑游戏杜比自检；
+#   再观察 80 秒：没有服务重启才算稳定，清零开机计数、装 App；有问题就下次开机停用。
 M=${0%/*}
 . "$M/common.sh"
 R="$M/.runtime"
 mkdir -p "$R"
 exec > "$R/service.log" 2>&1
+rm -f "$R/atmoscheck.log"   # 上次开机的结果，留着会被当成这次的
 P=$(preinit_dir) || { echo 'NO_PREINIT'; exit 0; }
 # AC4 多声道开关（解码器补丁读这个属性，每解一帧都看，什么时候设都生效）；属性重启就清，所以每次开机设一次。
 # 不放在 post-fs-data.sh：那时 init 在等脚本，setprop 可能卡住开机。
@@ -22,7 +25,7 @@ if is_active; then
     /system/bin/sh "$M/hrir.sh" | tail -n 1
 fi
 n=0
-while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 120 ]; do n=$((n+1)); sleep 2; done
+while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 240 ]; do n=$((n+1)); sleep 1; done
 [ "$(getprop sys.boot_completed)" = 1 ] || { echo 'BOOT_NOT_COMPLETED'; note '开机没有完成'; exit 0; }
 if ! is_active; then
     why=$(cat "$P/skip" 2>/dev/null)
@@ -52,22 +55,41 @@ restarted() {
     first=${first%???????}
     [ $((ticks - first)) -gt 200 ]
 }
-sleep 60
+audio_restarted() {
+    for s in vendor.audio-hal-aidl audioserver; do
+        if restarted "$s"; then bad="音频服务异常或重启过：$s"; return 0; fi
+    done
+    return 1
+}
+audio_pids() { echo "$(pid_of vendor.audio-hal-aidl) $(pid_of audioserver)"; }
+codec_running() { [ "$(getprop init.svc.mio-dolby-codec)" = running ]; }
+vintf_kept() {
+    while IFS="$tab" read -r source target stock ours label; do
+        [ "$(sha "$target")" = "$ours" ] || { bad="系统清单没有保持替换：$target"; return 1; }
+    done < "$P/vintf.tsv"
+}
+# 游戏杜比全景声自检：不开游戏，按游戏的参数放一小段静音 5.1.2，看链路通不通（见 atmoscheck.sh）
+game_check() { [ "$(conf_tune ATMOS_GAME)" = 0 ] || /system/bin/sh "$M/atmoscheck.sh"; }
 bad=
-for s in vendor.audio-hal-aidl audioserver; do
-    if restarted "$s"; then bad="音频服务异常或重启过：$s"; break; fi
-done
-first_pid=$(pid_of mio-dolby-codec)
-[ -n "$bad" ] || [ "$(getprop init.svc.mio-dolby-codec)" = running ] || bad='杜比解码服务没有运行'
+# 服务在开机动画时就已启动，到这里都跑了十几秒；一次都没重启过，就不用再等
+if ! audio_restarted && codec_running && ! restarted mio-dolby-codec && vintf_kept; then
+    echo 'READY'
+    set_status '已生效，正在观察稳定性'
+    game_check
+fi
+# 自检自己弄重启的音频服务不算在稳定检查里（自检结果会写明），所以从这里开始比
+pids=$(audio_pids)
+if [ -z "$bad" ]; then
+    sleep 60
+    codec_running || bad='杜比解码服务没有运行'
+    first_pid=$(pid_of mio-dolby-codec)
+fi
 if [ -z "$bad" ]; then
     sleep 20
     [ "$(pid_of mio-dolby-codec)" = "$first_pid" ] || bad='杜比解码服务反复重启'
 fi
-if [ -z "$bad" ]; then
-    while IFS="$tab" read -r source target stock ours label; do
-        [ "$(sha "$target")" = "$ours" ] || { bad="系统清单没有保持替换：$target"; break; }
-    done < "$P/vintf.tsv"
-fi
+if [ -z "$bad" ] && [ "$(audio_pids)" != "$pids" ]; then bad='音频服务重启过'; fi
+[ -n "$bad" ] || vintf_kept
 # 补存漏掉的崩溃记录，并确认解码日志在记（已在运行就没有作用）
 setprop ctl.start mio-dolby-crash
 setprop ctl.start mio-dolby-log
@@ -91,8 +113,11 @@ if [ "$(conf FREEZE_OPLUS)" = 1 ]; then
 else
     /system/bin/sh "$M/oplus-center.sh" restore
 fi
-# 游戏杜比全景声自检：不开游戏，按游戏的参数放 3 秒静音 5.1.2，看链路通不通（见 atmoscheck.sh）
-[ "$(conf_tune ATMOS_GAME)" = 0 ] || /system/bin/sh "$M/atmoscheck.sh" | tail -n 1
+# 前面没跑（解码服务重启过一次），或那时系统忙没通过的，现在再跑一次；会弄重启音频服务的不再试
+case "$(head -n 1 "$R/atmoscheck.log" 2>/dev/null)" in
+    通过*|跳过*|*音频服务重启了) ;;
+    *) game_check ;;
+esac
 
 # 杜比 App 只在确认稳定后安装；原来不在 /data/app 才记为由本模块安装
 pkg_path() { "$BB" timeout -s TERM -k 1 5 pm path --user 0 "$1" </dev/null 2>/dev/null | sed -n 's/^package://p' | head -n 1; }

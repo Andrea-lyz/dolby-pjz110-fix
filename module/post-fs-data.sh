@@ -19,14 +19,18 @@ if [ -n "$problem" ]; then
     echo "REFUSE $problem"
     exit 0
 fi
-# 文件标签决定杜比进程能否读取，每次加载前重设一遍
+# 文件标签决定杜比进程能否读取，每次加载前重设一遍；同一种标签的一次设完，这时系统在等
 tab=$(printf '\t')
 bad=0
 set --
 while IFS="$tab" read -r source target size label; do
     set -- "$@" "$target" "$M/$source"
-    chcon "$label" "$M/$source" || bad=$((bad+1))
 done < "$M/files.tsv"
+while read -r label list; do
+    [ -z "$label" ] || chcon "$label" $list || bad=$((bad+1))
+done <<EOF
+$(awk -F'\t' -v m="$M/" '{ f[$4] = f[$4] " " m $1 } END { for (l in f) print l f[l] }' "$M/files.tsv")
+EOF
 if [ "$#" -eq 0 ] || ! nm_add_system "$@"; then
     echo "NoMount 静态规则注册失败 UID=$NM_SYS_UID files=$(($#/2))" > "$R/refuse"
     boot_id > "$R/refuse.boot"

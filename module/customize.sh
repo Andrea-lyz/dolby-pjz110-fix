@@ -89,7 +89,7 @@ rm -f "$MODPATH/.runtime/player.off"
 ui_print '- 已适配 PJZ110 当前系统和 NoMount'
 ui_print '- 开机失败一次，下次会自动停用'
 ui_print '- 系统更新后会自动停用，重新安装即可'
-ui_print '- 重启后约 2 分钟，可点“操作”查看状态'
+ui_print '- 重启进桌面后，在模块页打开 WebUI 查看状态、添加游戏'
 ui_print '- 杜比 App 会在开机并确认稳定后安装'
 if [ "$(sha /system_ext/lib64/liboplusmediaplayerservice.so)" = "$PLAYER_STOCK" ]; then
     ui_print '- 系统播放器可放 AC3 / E-AC3，可在 config.conf 里关'
@@ -114,7 +114,7 @@ elif [ "$game" = 3 ] && ! grep -qE "^AF_(STOCK|OUT)_[0-9]+=$(sha /system/lib64/l
     ui_print '- 系统 AudioFlinger 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
 else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'
-    ui_print '  （3 档请在模块 games.list 每行填写一个游戏包名，重启生效，别在 NoMount 里排除游戏）'
+    ui_print '  （先在 WebUI 的“游戏”页添加游戏，重开游戏生效；别在 NoMount 里排除游戏）'
 fi
 # 1.5.6 带的 88.2kHz 直通搬去了另一个模块，它装上时会沿用这里的 DIRECT_88K 设置
 if [ -d /data/adb/modules/coloros_music_enhance ]; then
@@ -125,4 +125,4 @@ else
 fi
 ui_print '- 想在通知栏看当前音频信息：杜比 App → 高级 → 打开“通知显示音频信息”'
 ui_print "- 出错时自动存档到 $LOGS，可在 config.conf 里关"
-ui_print '- 默认不停用 OPLUS 音效中心，可在 config.conf 里改'
+ui_print '- 默认不停用 OPLUS 音效中心，可在 WebUI 里停用'

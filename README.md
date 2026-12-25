@@ -56,6 +56,7 @@
    - 早期分步校验 + 启动前切换 NoMount 规则，开机后无残留挂载；开机失败或系统更新自动停用。
    - 不新建 `/system_ext/lib64/dolbyaidl`、`/vendor/etc/dolby`、`/system_ext/priv-app/LunarisDolby` 等目录，避免上级目录链接数异常。
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
+   - **模块页面（WebUI）**（`webroot/`、`webui.sh`）：在 KernelSU 里打开本模块即可看运行状态和日志、增删游戏名单、开关 OPLUS 音效中心、重新自检、解除保护，取代原来的「操作」按钮。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
    - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、音量、混音/直通、空间音频/杜比/OPLUS 音效状态及当前音效场景，并写明每一步有没有补零、丢位、重采样，见 [通知显示音频信息](#通知显示音频信息)）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
@@ -164,7 +165,7 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 
 - 杜比 App →「高级」→「空间音频头部模型」点选即可，或改 `config.conf` 的 `HRIR`（`0`–`3`，升级模块时保留）。
 - **换完要断开再连上耳机**：空间音频只在耳机连上、音效新建时读一次这个文件，只开关空间音频不一定会重读。
-- 模块「操作」状态页会显示当前生效的头部模型；设置和实际不同时会提示。
+- 模块页面（WebUI）的「状态」页会显示当前生效的头部模型；设置和实际不同时会提示。
 - 重启手机后由 `service.sh` 按设置重新生效；停用或卸载模块即回到原厂。
 
 ### 原理
@@ -196,17 +197,17 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ### 使用
 
-1. 默认 `ATMOS_GAME=3`。安装重启后编辑 `/data/adb/modules/dolby_pjz110_fix/games.list`，每行一个完整包名（例如 `com.example.game`），保存后再重启。默认列表为空，升级保留。
-2. 进游戏设置把音效 / 音质里的「杜比全景声」打开（以三角洲行动为例）。
+1. 默认 `ATMOS_GAME=3`。装好重启后，在 KernelSU 里打开本模块的页面（WebUI）→「游戏」→「添加」，点选要用的游戏。带杜比全景声插件的应用排在最前面，也可以按名字或包名搜索。默认名单为空，升级保留。
+2. **完全退出游戏再打开**（不用重启手机），进游戏设置把音效 / 音质里的「杜比全景声」打开（以三角洲行动为例）。
 3. 戴耳机进对局即可；扬声器下同样生效。
 
 模块要求 NoMount v2.4.0（本机版本码 896）或更新。常驻 `skip_mount`，开机按 `files.tsv` 批量注册。静态文件、VINTF、头部模型和 `libaudioflinger.so` 仅限 UID 0–9999。
 
 **唯一的全局规则**是 1–3 档的 `/system/lib64/libwilhelm.so`。它由 `zygote64` 预加载，子进程继承相同的文件映射。若限制 UID，未匹配的应用查找该路径时会触发 `d_drop()`，使共享映射在 `/proc/<pid>/maps` 和 `smaps` 中显示 `(deleted)`。全局替换原厂已有文件不会新增目录项。0 档撤回这条规则。
 
-3 档的 `libgameextimpl.so` 除 UID 0–9999 外，另向 `/data/system/packages.list` 中匹配的应用 UID 放行。共享 UID 的应用也会获得访问权。未安装的包会跳过，安装、重装或移除游戏后请重启刷新 UID。可在模块「操作」页核对实际规则，root 自检只验证音频链路。
+3 档的 `libgameextimpl.so` 除 UID 0–9999 外，另向 `/data/system/packages.list` 中匹配的应用 UID 放行。共享 UID 的应用也会获得访问权。名单存在模块目录的 `games.list`（每行一个包名），在页面里增删时立即增删对应的规则。未安装的包会跳过；游戏重装后 UID 会变，打开一次页面或重启就会重新放行。「游戏」页按实际规则显示每个游戏有没有放行，root 自检只验证音频链路。
 
-> ⚠️ **不要把游戏排除在模块之外**：在 NoMount 里排除了游戏（隐藏 / 排除名单），游戏就看不到本模块改好的系统库，杜比全景声照样打不开（开机自检仍会显示通过，因为自检以 root 身份运行）。想开全景声，就得让这个游戏能看到模块；反作弊方面的风险请自行权衡。
+> ⚠️ **不要把游戏排除在模块之外**：在 NoMount 里排除了游戏（隐藏 / 排除名单），游戏就看不到本模块改好的系统库，杜比全景声照样打不开（「游戏」页会标出来；开机自检仍会显示通过，因为自检以 root 身份运行）。想开全景声，就得让这个游戏能看到模块；反作弊方面的风险请自行权衡。
 
 
 | `ATMOS_GAME` | 做法 | 谁来渲染 5.1.2 | 转头 | 改动 |
@@ -217,7 +218,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 | `3`（默认） | 官方做法 | 杜比游戏音效 `DAP_game` | 不转（原生杜比机也是如此） | 见下方原理 |
 
 - 改 `config.conf` 后要**重启手机**：游戏进程从 zygote 分出，zygote 开机就加载了 `libwilhelm.so`。
-- 模块「操作」状态页显示 `游戏杜比全景声：设置为…，已生效`；没生效时会附上开机日志里的原因（如系统更新后原厂库变了）。
+- 模块页面的「游戏」页顶部显示有没有生效；没生效时会附上开机日志里的原因（如系统更新后原厂库变了）。
 - 枪战游戏一般更适合 `3`：声场固定在屏幕方向，转头不会让枪声方位跟着偏。
 
 ### 原理
@@ -241,21 +242,22 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ### 自检
 
-**开机自检（不用开游戏）**：开机确认稳定后，模块自动跑一次 `module/atmoscheck.sh`。它用模块自带的探针 `atmosprobe`（`app/helper/atmosprobe.c`），按游戏杜比插件同样的参数建一个 5.1.2 播放器，放 3 秒静音（不抢音频焦点），再看这段时间的系统日志，逐关判断。结论显示在模块「操作」页的「游戏杜比自检」一行，探针输出和相关日志附在下面「—— 游戏杜比自检」一节：
+**开机自检（不用开游戏）**：每次开机进桌面、确认杜比服务都在运行后，模块马上跑一次 `module/atmoscheck.sh`，不用等约 80 秒的稳定观察结束。它用模块自带的探针 `atmosprobe`（`app/helper/atmosprobe.c`），按游戏杜比插件同样的参数建一个 5.1.2 播放器，放 1 秒静音（不抢音频焦点），同时实时接收系统日志，逐关判断；没通过会再放 3 秒确认，稳定观察结束后系统闲下来还会再跑一次。结论显示在模块页面的「游戏」页，探针输出和相关日志在「日志」页的「游戏杜比自检」：
 
 | 结论 | 卡在哪 | 常见原因 |
 |---|---|---|
-| 通过：root 探针 5.1.2 由杜比游戏音效渲染成双声道，游戏需在 games.list 填包名后重启 | — | 系统这边全通。游戏仍开不了时，先核对 `games.list` 与实际 UID 规则，再查游戏是否在 NoMount 里被排除（见下），再查是否冷启动、游戏版本 |
+| 通过：5.1.2 能由杜比游戏音效渲染成双声道 | — | 系统这边全通。游戏仍开不了时，先在「游戏」页看它有没有放行、是否在 NoMount 里被排除（见下），再查是否冷启动、游戏版本 |
 | 没通过：开机时没换上系统库 | 开机替换 | 系统更新后原厂库变了，附 `post-fs-data` 日志原因 |
 | 没通过：游戏会被拒——系统里找不到杜比游戏音效（DAP_game） | ②③ | 音效配置被别的音频模块覆盖，或游戏音效库没加载 |
 | 没通过：游戏会被拒——系统建不出 5.1.2 播放器 | ① | `libwilhelm` 检查没放行 |
-| 没通过：5.1.2 音轨卡住 | 外壳 / 混音 | 3 秒应放约 300 个缓冲 |
+| 没通过：5.1.2 音轨卡住 | 外壳 / 混音 | 每秒应放约 100 个缓冲，少于 66 个就算卡住 |
+| 没通过：放 5.1.2 时音频服务重启了 | 音频服务 | 见「日志」页的近期相关错误 |
 | 没通过：AudioFlinger 没交给杜比游戏音效 | ④ | `libaudioflinger` 判断没改上 |
 | 没通过：杜比游戏音效没按 5.1.2 进、双声道出建起来 | ③ 外壳 | 外壳补丁不对 |
 
-想手动再跑一次：`su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmoscheck.sh'`。
+想手动再跑一次：点「游戏」页的「重新自检」，或 `su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmoscheck.sh'`。
 
-**自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——请核对游戏包名、当前 UID 和 NoMount 排除列表。
+**自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——请在「游戏」页看它有没有放行、是否被 NoMount 排除。
 
 **手动排查**：
 
@@ -309,7 +311,7 @@ adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 | 目录 / 文件 | 说明 |
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`hook_gdp.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
-| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声与开机自检（`atmosgame.sh`、`atmoscheck.sh`）、日志存档与 `config.conf` |
+| `module/` | KernelSU / NoMount 模块脚本、模块页面（`webroot/`，后台是 `webui.sh`）、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声与开机自检（`atmosgame.sh`、`atmoscheck.sh`）、日志存档与 `config.conf` |
 | `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`、游戏杜比自检探针 `app/helper/atmosprobe.c`） |
 | `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
 | `tools/update_json.py` | 发版时生成 KernelSU 在线更新用的 `update.json` 和 `changelog.md`（见 [在线更新](#在线更新kernelsu-updatejson)） |
@@ -357,7 +359,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
 python3 build.py              # 生成 dist/dolby_pjz110_fix-1.6.1.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
-bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 项）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（257 项）
 ```
 
 ---
@@ -367,7 +369,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 推送 `v*` 标签（如 `git tag v1.6.1 && git push origin v1.6.1`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 197 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 257 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>杜比全景声</title>
+<link rel="stylesheet" href="https://mui.kernelsu.org/internal/insets.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="page-status" class="page">
+  <header>
+    <svg class="mark" viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="26" r="5"/><path d="M13 35a14.5 14.5 0 1 1 22 0M6.5 38a21.5 21.5 0 1 1 35 0"/>
+    </svg>
+    <h1>杜比全景声</h1>
+    <p class="status"><i id="dot"></i><span id="status">正在读取…</span></p>
+  </header>
+
+  <section class="notice" id="blocked" hidden>
+    <div>
+      <h3>保护已触发</h3>
+      <p id="blocked-why"></p>
+      <p class="note">模块会保持停用。解除后下次开机再试一次；还不行会再次自动停用。</p>
+    </div>
+    <button class="primary" id="unblock" type="button">解除保护</button>
+  </section>
+
+  <section class="restart" id="restart" hidden>
+    <span>已解除保护，重启后生效</span>
+    <button class="primary" id="reboot" type="button">重启</button>
+  </section>
+
+  <section id="run-section" hidden>
+    <div class="heading"><h2>运行</h2></div>
+    <div class="card" id="run"></div>
+  </section>
+
+  <section id="feature-section" hidden>
+    <div class="heading"><h2>功能</h2></div>
+    <div class="card" id="feature"></div>
+    <p class="lead after">其他开关在模块目录的 config.conf 里，改完重启生效。头部模型、AC4 的 IMS 处理和调音，在杜比 App 的“高级”里改更方便。</p>
+  </section>
+  <p class="lead" id="version"></p>
+</main>
+
+<main id="page-games" class="page" hidden>
+  <header>
+    <h1>游戏全景声</h1>
+    <p class="status"><i id="game-dot"></i><span id="game-status">正在读取…</span></p>
+  </header>
+
+  <section>
+    <div class="heading">
+      <h2>游戏</h2>
+      <button class="text-button" id="add" type="button">添加<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <p class="lead">加到这里的游戏才能打开杜比全景声。添加后完全退出游戏再打开，并在游戏的声音设置里打开它，不用重启手机。</p>
+    <div class="card" id="games"></div>
+  </section>
+
+  <section>
+    <div class="heading">
+      <h2>自检</h2>
+      <button class="text-button" id="check" type="button">重新自检</button>
+    </div>
+    <div class="card" id="check-result"></div>
+    <p class="lead after">按游戏的参数放 1 秒静音，看系统会不会交给杜比渲染。它以 root 运行，只说明系统这边通不通；单个游戏能不能用，看上面的名单。</p>
+  </section>
+</main>
+
+<main id="page-logs" class="page" hidden>
+  <header>
+    <h1>日志</h1>
+    <p class="status">反馈问题时，请复制全部内容附上。</p>
+  </header>
+  <section>
+    <button class="primary wide" id="copy" type="button" disabled>复制状态和日志</button>
+    <div class="card" id="logs"><p class="empty">正在读取…</p></div>
+  </section>
+</main>
+
+<nav class="dock" aria-label="页面">
+  <button type="button" data-page="status" aria-current="page">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>状态
+  </button>
+  <button type="button" data-page="games">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7h9a5 5 0 0 1 4.9 6l-.7 3.2a2.3 2.3 0 0 1-4 .9L14.8 15H9.2l-1.9 2.1a2.3 2.3 0 0 1-4-.9L2.6 13a5 5 0 0 1 4.9-6zM8.5 9.5v3M7 11h3M15.5 11h.01"/></svg>游戏
+  </button>
+  <button type="button" data-page="logs">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8.5L19 8v12.5H6zM9.5 12h6M9.5 16h6"/></svg>日志
+  </button>
+</nav>
+
+<dialog id="picker" aria-labelledby="picker-title">
+  <div class="sheet">
+    <div class="heading">
+      <h2 id="picker-title">添加游戏</h2>
+      <button class="text-button" id="close" type="button">关闭</button>
+    </div>
+    <input type="search" id="search" placeholder="搜索应用名或包名" aria-label="搜索应用名或包名" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div id="results"></div>
+  </div>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
