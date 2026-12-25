@@ -65,6 +65,10 @@ set -- $(/system/bin/sh "$M/atmosgame.sh" status 2>/dev/null)
 case "$2" in 0) g='设置为不改' ;; 1) g='设置为打开并交给空间音频' ;; 2) g='设置为只打开（不交给空间音频）' ;; *) g='设置为官方做法（杜比游戏音效）' ;; esac
 if [ "$2" = "$3" ]; then g="$g，已生效"; else g="$g，现在没生效；$(grep ATMOS_GAME "$R/post-fs-data.log" 2>/dev/null | tail -n 1)"; fi
 echo "游戏杜比全景声：$g"
+if [ "$2" = 3 ]; then
+    echo "  games.list 每行一个游戏包名，改后重启。当前游戏 UID 规则："
+    "$NM_DIR/bin/nm" rule list | grep -F "libgameextimpl.so -> $M/atmosgame/libgameextimpl.so [UID: " | grep -vF "[UID: $NM_SYS_UID]" || echo '  无或无法读取'
+fi
 c=$(/system/bin/sh "$M/atmoscheck.sh" status 2>/dev/null)
 echo "游戏杜比自检：${c:-还没跑（开机稳定后自动跑一次）}"
 case "$c" in 通过*) echo '  （自检以 root 身份运行；游戏若在 NoMount 里被排除，游戏里仍会打不开）' ;; esac

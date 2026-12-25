@@ -196,9 +196,15 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ### 使用
 
-1. 刷入模块后重启（默认 `ATMOS_GAME=3`，不用改）。
+1. 默认 `ATMOS_GAME=3`。安装重启后编辑 `/data/adb/modules/dolby_pjz110_fix/games.list`，每行一个完整包名（例如 `com.example.game`），保存后再重启。默认列表为空，升级保留。
 2. 进游戏设置把音效 / 音质里的「杜比全景声」打开（以三角洲行动为例）。
 3. 戴耳机进对局即可；扬声器下同样生效。
+
+模块要求 NoMount v2.4.0（本机版本码 896）或更新。常驻 `skip_mount`，开机按 `files.tsv` 批量注册。静态文件、VINTF、头部模型和 `libaudioflinger.so` 仅限 UID 0–9999。
+
+**唯一的全局规则**是 1–3 档的 `/system/lib64/libwilhelm.so`。它由 `zygote64` 预加载，子进程继承相同的文件映射。若限制 UID，未匹配的应用查找该路径时会触发 `d_drop()`，使共享映射在 `/proc/<pid>/maps` 和 `smaps` 中显示 `(deleted)`。全局替换原厂已有文件不会新增目录项。0 档撤回这条规则。
+
+3 档的 `libgameextimpl.so` 除 UID 0–9999 外，另向 `/data/system/packages.list` 中匹配的应用 UID 放行。共享 UID 的应用也会获得访问权。未安装的包会跳过，安装、重装或移除游戏后请重启刷新 UID。可在模块「操作」页核对实际规则，root 自检只验证音频链路。
 
 > ⚠️ **不要把游戏排除在模块之外**：在 NoMount 里排除了游戏（隐藏 / 排除名单），游戏就看不到本模块改好的系统库，杜比全景声照样打不开（开机自检仍会显示通过，因为自检以 root 身份运行）。想开全景声，就得让这个游戏能看到模块；反作弊方面的风险请自行权衡。
 
@@ -239,7 +245,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 | 结论 | 卡在哪 | 常见原因 |
 |---|---|---|
-| 通过：游戏能开全景声，5.1.2 由杜比游戏音效渲染成双声道 | — | 系统这边全通。游戏仍开不了时，先查游戏是否在 NoMount 里被排除（见下），再查是否冷启动、游戏版本 |
+| 通过：root 探针 5.1.2 由杜比游戏音效渲染成双声道，游戏需在 games.list 填包名后重启 | — | 系统这边全通。游戏仍开不了时，先核对 `games.list` 与实际 UID 规则，再查游戏是否在 NoMount 里被排除（见下），再查是否冷启动、游戏版本 |
 | 没通过：开机时没换上系统库 | 开机替换 | 系统更新后原厂库变了，附 `post-fs-data` 日志原因 |
 | 没通过：游戏会被拒——系统里找不到杜比游戏音效（DAP_game） | ②③ | 音效配置被别的音频模块覆盖，或游戏音效库没加载 |
 | 没通过：游戏会被拒——系统建不出 5.1.2 播放器 | ① | `libwilhelm` 检查没放行 |
@@ -249,7 +255,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 想手动再跑一次：`su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmoscheck.sh'`。
 
-**自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——几乎都是在 NoMount 里排除了游戏。
+**自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——请核对游戏包名、当前 UID 和 NoMount 排除列表。
 
 **手动排查**：
 

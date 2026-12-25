@@ -46,6 +46,6 @@ esac
 if [ "$v" = 3 ]; then
     has 'GAMEEXT, process type, -1' || result '没通过：游戏能开全景声，但 AudioFlinger 没交给杜比游戏音效' "$detail"
     has 'outChannelMask = 0x3' || result '没通过：杜比游戏音效没按 5.1.2 进、双声道出建起来' "$detail"
-    result '通过：游戏能开全景声，5.1.2 由杜比游戏音效渲染成双声道' "$detail"
+    result '通过：root 探针 5.1.2 由杜比游戏音效渲染成双声道，游戏需在 games.list 填包名后重启' "$detail"
 fi
 result '通过：游戏能开全景声' "$detail"

@@ -4,10 +4,35 @@ OLD_ID=mio_dolby_c17_generated
 TEST_ID=dolby_pjz110_nm  # 之前的测试版，服务同名，不能同时装
 BB=/data/adb/ksu/bin/busybox
 NM_DIR=/data/adb/modules/nomount
-NM_MIN=785
+NM_MIN=896
 DOLBY_APP=org.lunaris.dolby
 LOGS=/data/adb/$ID/logs
-BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.3.1 或更新。'
+BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.4.0 或更新。'
+
+NM_SYS_UID=0-9999
+nm_add_system() { timeout 3 "$NM_DIR/bin/nm" rule add --uid-range "$NM_SYS_UID" "$@"; }
+
+# 仅撤回本模块的映射。全局规则（含 libwilhelm.so 和旧版规则）无后缀，单 UID 必须按上次实际注册值删除。
+nm_remove() {
+    local rules path arrow real suffix scope rc=0
+    rules=$(timeout 3 "$NM_DIR/bin/nm" rule list) || return 1
+    while read -r path arrow real suffix; do
+        [ "$arrow" = '->' ] || continue
+        case "$real" in "$M"/*) ;; *) continue ;; esac
+        case " $* " in *" $path "*) ;; *) continue ;; esac
+        case "$suffix" in
+            '') timeout 3 "$NM_DIR/bin/nm" rule del "$path" || rc=1 ;;
+            "[UID: $NM_SYS_UID]") timeout 3 "$NM_DIR/bin/nm" rule del --uid-range "$NM_SYS_UID" "$path" || rc=1 ;;
+            "[UID: "*"]")
+                scope=$(printf '%s\n' "$suffix" | sed -n 's/^\[UID: \([0-9][0-9]*\)\]$/\1/p')
+                [ -n "$scope" ] && timeout 3 "$NM_DIR/bin/nm" rule del --uid "$scope" "$path" || rc=1 ;;
+            *) rc=1 ;;
+        esac
+    done <<EOF
+$rules
+EOF
+    return "$rc"
+}
 
 boot_id() { cat /proc/sys/kernel/random/boot_id; }
 
@@ -37,7 +62,7 @@ nomount_problem() {
     [ ! -e /data/adb/nomount/disable ] || { echo 'NoMount 的保护已触发'; return; }
     code=$(sed -n 's/^versionCode=//p' "$NM_DIR/module.prop" | head -n 1)
     case "$code" in ''|*[!0-9]*) echo '读不到 NoMount 版本'; return ;; esac
-    [ "$code" -ge "$NM_MIN" ] || { echo 'NoMount 版本低于 2.3.1'; return; }
+    [ "$code" -ge "$NM_MIN" ] || { echo 'NoMount 版本低于 2.4.0'; return; }
     "$NM_DIR/bin/nm" version >/dev/null 2>&1 || { echo 'NoMount 驱动没有响应'; return; }
 }
 
