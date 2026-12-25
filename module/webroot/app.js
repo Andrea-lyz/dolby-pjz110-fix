@@ -79,7 +79,7 @@ function icon(p) {
 let state;
 const OPLUS = {
   on: '开着',
-  module: '已停用。卸载模块会自动恢复；只是在 KernelSU 里停用模块的话，请先在这里打开',
+  module: '已停用。在 KernelSU 里停用或卸载本模块，重启后会自动恢复',
   user: '已停用，不是由本模块停用的',
   none: '系统里没有',
 };

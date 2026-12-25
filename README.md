@@ -56,7 +56,7 @@
    - 早期分步校验 + 启动前切换 NoMount 规则，开机后无残留挂载；开机失败或系统更新自动停用。
    - 不新建 `/system_ext/lib64/dolbyaidl`、`/vendor/etc/dolby`、`/system_ext/priv-app/LunarisDolby` 等目录，避免上级目录链接数异常。
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
-   - **模块页面（WebUI）**（`webroot/`、`webui.sh`）：在 KernelSU 里打开本模块即可看运行状态和日志、增删游戏名单、开关 OPLUS 音效中心、重新自检、解除保护，取代原来的「操作」按钮。
+   - **模块页面（WebUI）**（`webroot/`、`webui.sh`）：在 KernelSU 里打开本模块即可看运行状态和日志、增删游戏名单、开关 OPLUS 音效中心（停用或卸载本模块后，重启会自动恢复）、重新自检、解除保护，取代原来的「操作」按钮。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
    - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、音量、混音/直通、空间音频/杜比/OPLUS 音效状态及当前音效场景，并写明每一步有没有补零、丢位、重采样，见 [通知显示音频信息](#通知显示音频信息)）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
@@ -359,7 +359,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
 python3 build.py              # 生成 dist/dolby_pjz110_fix-1.6.1.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
-bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（257 项）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（265 项）
 ```
 
 ---
@@ -369,7 +369,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（257 �
 推送 `v*` 标签（如 `git tag v1.6.1 && git push origin v1.6.1`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 257 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 265 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
