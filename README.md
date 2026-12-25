@@ -201,7 +201,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 2. **完全退出游戏再打开**（不用重启手机），进游戏设置把音效 / 音质里的「杜比全景声」打开（以三角洲行动为例）。
 3. 戴耳机进对局即可；扬声器下同样生效。
 
-模块要求 NoMount v2.4.0（本机版本码 896）或更新。常驻 `skip_mount`，开机按 `files.tsv` 批量注册。静态文件、VINTF、头部模型和 `libaudioflinger.so` 仅限 UID 0–9999。
+模块要求 NoMount v2.4.0（版本码 875）或更新。常驻 `skip_mount`，开机按 `files.tsv` 批量注册。静态文件、VINTF、头部模型和 `libaudioflinger.so` 仅限 UID 0–9999。
 
 **唯一的全局规则**是 1–3 档的 `/system/lib64/libwilhelm.so`。它由 `zygote64` 预加载，子进程继承相同的文件映射。若限制 UID，未匹配的应用查找该路径时会触发 `d_drop()`，使共享映射在 `/proc/<pid>/maps` 和 `smaps` 中显示 `(deleted)`。全局替换原厂已有文件不会新增目录项。0 档撤回这条规则。
 
