@@ -225,7 +225,7 @@ new() { # 一台刚装好模块的手机
   done < "$D/files.tsv"
   printf 'WANT_MODEL=PJZ110\nWANT_SDK=37\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
   printf 'ro.bootmode=reboot\nro.product.model=PJZ110\nro.build.version.sdk=37\nro.build.fingerprint=fp1\n' > "$ROOT/props"
-  echo versionCode=896 > "$NM/module.prop"
+  echo versionCode=875 > "$NM/module.prop"   # 最低支持的版本
   cp "$W/nm" "$NM/bin/nm"
   echo "$NM" > "$ROOT/metamodule"
 }
@@ -433,7 +433,7 @@ for c in 已停用 待卸载 自身保护触发 版本过低 驱动无响应 换
     已停用) touch "$NM/disable" ;;
     待卸载) touch "$NM/remove" ;;
     自身保护触发) touch "$ROOT/data/adb/nomount/disable" ;;
-    版本过低) echo versionCode=720 > "$NM/module.prop" ;;
+    版本过低) echo versionCode=874 > "$NM/module.prop" ;;
     驱动无响应) printf '#!/bin/bash\nexit 1\n' > "$NM/bin/nm" ;;
     换了元模块) echo /x > "$ROOT/metamodule" ;;
   esac
